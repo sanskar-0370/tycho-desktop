@@ -1,0 +1,9 @@
+**
+!pyproject.toml
+!src/
+!src/tycho/
+!src/tycho/**/
+!src/tycho/**/*.py
+!src/tycho/desktop/hud/index.html
+!src/tycho/desktop/hud/js/*.js
+!src/tycho/desktop/hud/styles/*.css

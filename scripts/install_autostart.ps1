@@ -1,0 +1,30 @@
+$ErrorActionPreference = "Stop"
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$pythonw = Join-Path $repoRoot ".venv\Scripts\pythonw.exe"
+if (-not (Test-Path $pythonw)) {
+    throw "pythonw.exe not found at $pythonw. Ensure .venv is created first."
+}
+
+$startupDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"
+$lnkPath = Join-Path $startupDir "TychoAlwaysOn.lnk"
+
+$wsh = New-Object -ComObject WScript.Shell
+$shortcut = $wsh.CreateShortcut($lnkPath)
+$shortcut.TargetPath = $pythonw
+$shortcut.Arguments = "-m tycho.desktop.main --background"
+$shortcut.WorkingDirectory = $repoRoot
+$shortcut.Description = "TYCHO DRACONIS Always-On Desktop Node"
+$shortcut.Save()
+
+$desktopPath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Tycho.lnk"
+$desktop = $wsh.CreateShortcut($desktopPath)
+$desktop.TargetPath = $pythonw
+$desktop.Arguments = "-m tycho.desktop.main"
+$desktop.WorkingDirectory = $repoRoot
+$desktop.Description = "Start Tycho or bring the Draconis window forward"
+$desktop.Save()
+
+Write-Host "Desktop launcher: $desktopPath"
+Write-Host "Installed startup shortcut: $lnkPath" -ForegroundColor Green
+Write-Host "Logs will be written to: $(Join-Path $repoRoot 'tycho.log')"

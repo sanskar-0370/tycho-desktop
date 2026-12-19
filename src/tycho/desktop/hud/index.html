@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0c0e">
+  <title>TYCHO · Draconis</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/styles/tokens.css">
+  <script type="module" src="/static/js/app.js"></script>
+</head>
+<body data-view="full" data-state="dormant">
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 54 40" aria-hidden="true" class="sigil">
+        <path d="M1 16 15 5h26L29 9H17L8 17l9 9 12 4H15ZM53 24 39 35H13l12-4h12l9-8-9-9-12-4h14Z"/>
+        <path fill-rule="evenodd" d="M11 20Q27 2 43 20Q27 38 11 20M24 20l3 8 3-8-3-8Z"/>
+      </svg>
+      TYCHO
+    </div>
+    <nav aria-label="Workspace" id="modes">
+      <i id="indicator"></i>
+      <button data-mode="full" title="Full workspace · Alt+1"><i data-icon="grid"></i>Full</button>
+      <button data-mode="stream" title="Activity stream · Alt+2"><i data-icon="pulse"></i>Stream</button>
+      <button data-mode="core" title="Ambient core · Alt+3"><i data-icon="core"></i>Core</button>
+      <button data-mode="focus" title="Focus timer · Alt+4"><i data-icon="focus"></i>Focus</button>
+    </nav>
+    <div class="utilities">
+      <span id="link"><b class="dot"></b><span>Connecting</span></span>
+      <button class="icon" id="fullscreen" aria-label="Toggle fullscreen" title="Toggle fullscreen" data-icon="expand"></button>
+      <button class="icon" id="settings-btn" aria-label="Settings" title="Settings" data-icon="settings"></button>
+    </div>
+  </header>
+  <main>
+    <section id="stage" aria-label="Draconis intelligence core">
+      <div id="instrument">
+        <div id="designation"><span></span>Draconis<span></span></div>
+        <div id="optic"><canvas id="eye" aria-hidden="true"></canvas><time id="console-clock" hidden></time></div>
+        <div class="readout">
+          <h1 id="status" role="status">Dormant</h1>
+          <p id="hint"></p>
+        </div>
+        <div id="timer">
+          <output id="time">25:00</output>
+          <div class="group">
+            <button data-min="15">15m</button><button data-min="25">25m</button><button data-min="45">45m</button>
+            <button class="primary" id="start">Start</button><button aria-label="Reset timer" data-icon="reset" id="reset"></button>
+          </div>
+        </div>
+      </div>
+      <div id="controls">
+        <button id="voice-btn" title="Spoken replies" data-live><i data-icon="speaker"></i>Voice</button>
+        <button id="vision-btn" title="Analyze one screenshot" data-live><i data-icon="screen"></i>Screen</button>
+        <button id="cam-btn" title="Camera gaze tracking" data-live><i data-icon="camera"></i>Camera</button>
+        <button id="privacy" title="Pause microphone, camera and screen capture" data-live><i data-icon="shield"></i>Privacy</button>
+      </div>
+      <div id="genesis" hidden>
+        <span id="phase"></span><div id="recognition"></div>
+        <button id="skip">Skip <kbd>Esc</kbd></button>
+      </div>
+      <div id="notice" role="status" hidden></div>
+    </section>
+    <aside id="system" data-side="left" aria-label="System">
+      <div class="handle"><i data-icon="grip"></i>System
+        <button class="icon collapse" aria-label="Collapse system" title="Collapse system" data-icon="left"></button>
+      </div>
+      <div class="scroll">
+        <div class="module">
+          <h2><i data-icon="chip"></i>Resources</h2>
+          <div id="metrics"></div>
+          <div id="gpu-name" class="micro"></div>
+        </div>
+        <div class="module">
+          <h2><i data-icon="nodes"></i>Connections</h2>
+          <div id="nodes"></div>
+          <details id="detail"><summary>Node details</summary><div id="devices"></div></details>
+        </div>
+      </div>
+      <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize system" tabindex="0"></div>
+    </aside>
+    <aside id="activity" data-side="right" aria-label="Activity">
+      <div class="handle"><i data-icon="grip"></i>Activity
+        <button class="icon collapse" aria-label="Collapse activity" title="Collapse activity" data-icon="right"></button>
+      </div>
+      <div id="tabs" class="group" aria-label="Activity panels">
+        <button data-tab="stream" aria-pressed="true">Timeline</button>
+        <button data-tab="processes">Processes</button>
+        <button data-tab="memory">Memory</button>
+      </div>
+      <div id="stream" class="pane">
+        <div id="running" hidden></div>
+        <div class="log-wrap">
+          <div id="log" role="log" aria-label="Session timeline"></div>
+          <button class="icon" id="clear" title="Clear timeline" aria-label="Clear timeline" data-icon="clear"></button>
+        </div>
+        <div id="quick" class="module">
+          <h2><i data-icon="bolt"></i>Quick keys<button class="icon" id="add" title="Edit quick keys" aria-label="Edit quick keys" data-icon="plus"></button></h2>
+          <form id="key-edit" hidden>
+            <input id="label" maxlength="32" placeholder="Key name" aria-label="Key name" required>
+            <input id="command" maxlength="500" placeholder="Command" aria-label="Key command" required>
+            <button>Save</button>
+          </form>
+          <div id="keys"></div>
+        </div>
+      </div>
+      <div id="processes" class="pane" hidden>
+        <div class="tools"><input id="filter" placeholder="Name or PID" aria-label="Filter processes">
+          <button id="sort">RAM</button><button id="refresh" aria-label="Refresh" data-icon="reset"></button>
+        </div><div id="proc-list" class="scroll"></div>
+      </div>
+      <div id="memory" class="pane" hidden>
+        <form id="search" class="tools"><input id="query" placeholder="Search shared memory" aria-label="Search memory">
+          <button data-icon="search" aria-label="Search"></button><button type="button" id="recent">Recent</button>
+        </form><div id="results" class="scroll"></div>
+      </div>
+      <div class="resize" role="separator" aria-orientation="vertical" aria-label="Resize activity" tabindex="0"></div>
+    </aside>
+    <button class="edge" id="open-system" title="Open system" aria-label="Open system" data-icon="chip"></button>
+    <button class="edge" id="open-activity" title="Open activity" aria-label="Open activity" data-icon="pulse"></button>
+  </main>
+  <footer>
+    <form id="console">
+      <button type="button" id="speak-btn" title="Talk · Ctrl+Space" aria-label="Listen once" data-icon="mic" data-live></button>
+      <input id="prompt" placeholder="Ask Tycho or give a command…" autocomplete="off" aria-label="Command" maxlength="4000">
+      <kbd>Ctrl + Space</kbd>
+      <div class="route"><i data-icon="layers"></i><select id="brain" aria-label="Model router">
+        <option value="auto">Auto</option><option value="ollama">Local</option><option value="gemini">Cloud</option>
+      </select></div>
+      <button id="send" class="primary" title="Send command" aria-label="Send command" data-icon="arrow" data-live></button>
+    </form>
+    <button class="danger" id="abort" title="Stop automation · Esc" data-live><i data-icon="stop"></i>Stop</button>
+  </footer>
+  <dialog id="settings">
+    <div class="handle">Settings<button class="icon" id="close" aria-label="Close settings" data-icon="x"></button></div>
+    <div class="module">
+      <h2>Appearance</h2>
+      <label>Accent <input id="color" type="color" aria-label="Custom accent">
+        <select id="theme"><option value="amber">Amber</option><option value="glacial">Glacial</option><option value="emerald">Emerald</option><option value="crimson">Crimson</option><option value="amethyst">Amethyst</option><option value="obsidian">Obsidian</option><option value="custom">Custom</option></select>
+      </label>
+      <label>Intelligence core<select id="core"><option value="draconis">Dragon eye</option><option value="optic">Classic optic</option><option value="orb">Neural orb</option><option value="minimal">Minimal</option><option value="console">Clock</option></select></label>
+      <label>Rendering<select id="perf"><option value="balanced">Balanced</option><option value="cinematic">Cinematic</option><option value="eco">Eco</option></select></label>
+      <label>Illumination<input type="range" min="0" max="1.5" step=".05" id="glow"></label>
+      <label>Motion<input type="range" min="0" max="1.5" step=".1" id="motion"></label>
+      <label>Reduce motion<input type="checkbox" id="reduce"></label>
+      <label>Play Genesis on startup<input type="checkbox" id="intro"></label>
+      <div class="group"><button id="replay">Replay Genesis</button><button id="export">Copy preset</button></div>
+    </div>
+    <div class="module">
+      <h2>Workspace</h2>
+      <p>Drag a panel title to move it. Drop at an edge to dock. Drag the inner border to resize.</p>
+      <div class="group"><button id="restore">Reset layout</button><button id="swap">Swap sides</button></div>
+      <p>Alt + 1–4 switches modes. Esc stops automation. Privacy pauses Tycho’s mic, camera, screen capture and spoken replies. Typed requests still use the selected route.</p>
+      <p>Closing this window leaves Tycho running. Say “Hey Tyco” or “Okay Tyco” to bring it back.</p>
+      <button class="danger" id="exit" hidden>Exit Tycho</button>
+    </div>
+  </dialog>
+  <dialog id="review">
+    <div class="handle">Confirm desktop action</div>
+    <div class="module"><h2 id="tool"></h2><pre id="args"></pre>
+      <div class="group"><button id="deny" autofocus>Decline</button><button class="primary" id="allow">Allow once</button></div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check tracked files for secrets
+        run: python scripts/check_secrets.py
+
+      - name: Install system libraries (audio, vision, virtual display)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libgl1 libglib2.0-0 xvfb
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[server,desktop,dev]"
+          pip install psutil pillow
+
+      - name: Lint (ruff)
+        run: ruff check src tests
+
+      - name: Type-check (mypy --strict)
+        run: mypy --strict src tests
+
+      - name: Test (pytest)
+        run: xvfb-run -a pytest -v

@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import platform
+import subprocess
+from typing import Any
+
+import psutil  # type: ignore[import-untyped]
+
+PROTECTED_PROCESSES: frozenset[str] = frozenset(
+    {
+        "system",
+        "system idle process",
+        "registry",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "services.exe",
+        "lsass.exe",
+        "svchost.exe",
+        "winlogon.exe",
+        "dwm.exe",
+        "explorer.exe",
+        "fontdrvhost.exe",
+        "memory compression",
+    }
+)
+
+
+def parse_nvidia_smi_output(raw: str) -> dict[str, Any]:
+    line = raw.strip().splitlines()[0] if raw.strip() else ""
+    parts = [p.strip() for p in line.split(",")]
+    if len(parts) < 4:
+        return {
+            "available": False,
+            "util_percent": 0,
+            "vram_used_mb": 0,
+            "vram_total_mb": 0,
+            "temp_c": 0,
+        }
+    try:
+        return {
+            "available": True,
+            "util_percent": int(float(parts[0])),
+            "vram_used_mb": int(float(parts[1])),
+            "vram_total_mb": int(float(parts[2])),
+            "temp_c": int(float(parts[3])),
+            "name": parts[4] if len(parts) > 4 else None,
+        }
+    except ValueError:
+        return {
+            "available": False,
+            "util_percent": 0,
+            "vram_used_mb": 0,
+            "vram_total_mb": 0,
+            "temp_c": 0,
+        }
+
+
+def get_gpu_telemetry() -> dict[str, Any]:
+    try:
+        proc = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,name",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+        if proc.returncode != 0:
+            return parse_nvidia_smi_output("")
+        return parse_nvidia_smi_output(proc.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        return parse_nvidia_smi_output("")
+
+
+def get_local_telemetry(*, include_gpu: bool = True) -> dict[str, Any]:
+    vm = psutil.virtual_memory()
+    disk = psutil.disk_usage(".")
+    return {
+        "device": platform.node(),
+        "os": f"{platform.system()} {platform.release()}",
+        "cores": psutil.cpu_count(),
+        "cpu_percent": round(float(psutil.cpu_percent(interval=0.12)), 1),
+        "ram_percent": round(float(vm.percent), 1),
+        "ram_used_gb": round(float(vm.used) / (1024**3), 1),
+        "ram_total_gb": round(float(vm.total) / (1024**3), 1),
+        "disk_percent": round(float(disk.percent), 1),
+        **({"gpu": get_gpu_telemetry()} if include_gpu else {}),
+    }
+
+
+def get_top_processes(limit: int = 24, sort_by: str = "ram") -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for proc in psutil.process_iter(["pid", "name", "cpu_percent", "memory_info"]):
+        try:
+            info = proc.info
+            pid = int(info.get("pid") or 0)
+            name = str(info.get("name") or "unknown")
+            if pid <= 4:
+                continue
+            mem_info = info.get("memory_info")
+            ram_mb = round(float(mem_info.rss) / (1024**2), 1) if mem_info else 0.0
+            cpu_pct = round(float(info.get("cpu_percent") or 0.0), 1)
+            rows.append(
+                {
+                    "pid": pid,
+                    "name": name,
+                    "cpu_percent": cpu_pct,
+                    "ram_mb": ram_mb,
+                    "protected": name.lower() in PROTECTED_PROCESSES,
+                }
+            )
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+
+    key = "cpu_percent" if sort_by == "cpu" else "ram_mb"
+    rows.sort(key=lambda r: float(r[key]), reverse=True)
+    # Windows checks suspended threads to get status. Only do that for visible rows.
+    visible = rows[:limit]
+    for row in visible:
+        try:
+            row["status"] = psutil.Process(row["pid"]).status()
+        except psutil.Error:
+            row["status"] = "unknown"
+    return visible
+
+
+def terminate_user_process(pid: int) -> dict[str, Any]:
+    if pid <= 4:
+        return {"ok": False, "message": f"PID {pid} is a protected kernel process."}
+    try:
+        proc = psutil.Process(pid)
+        name = proc.name()
+        if name.lower() in PROTECTED_PROCESSES:
+            return {
+                "ok": False,
+                "message": f"Blocked: {name} (PID {pid}) is a protected OS process.",
+            }
+        proc.terminate()
+        return {"ok": True, "message": f"Sent graceful terminate signal to {name} (PID {pid})."}
+    except psutil.NoSuchProcess:
+        return {"ok": False, "message": f"Process PID {pid} no longer exists."}
+    except psutil.AccessDenied:
+        return {
+            "ok": False,
+            "message": f"Access denied terminating PID {pid} (requires elevation).",
+        }

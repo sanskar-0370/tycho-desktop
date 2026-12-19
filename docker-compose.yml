@@ -1,0 +1,22 @@
+services:
+  tycho-core:
+    build: .
+    container_name: tycho-core
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - TZ=Asia/Kolkata
+      - SQLITE_DB_PATH=/app/data/tycho_memory.db
+      - TYCHO_CORE_BIND=0.0.0.0
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - ./data:/app/data
+    mem_limit: 512m
+    cpus: 1.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
