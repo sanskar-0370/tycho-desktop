@@ -12,7 +12,7 @@ $lnkPath = Join-Path $startupDir "TychoAlwaysOn.lnk"
 $wsh = New-Object -ComObject WScript.Shell
 $shortcut = $wsh.CreateShortcut($lnkPath)
 $shortcut.TargetPath = $pythonw
-$shortcut.Arguments = "-m tycho.desktop.main --background"
+$shortcut.Arguments = "-m tycho.desktop.standby"
 $shortcut.WorkingDirectory = $repoRoot
 $shortcut.Description = "TYCHO DRACONIS Always-On Desktop Node"
 $shortcut.Save()
@@ -27,4 +27,6 @@ $desktop.Save()
 
 Write-Host "Desktop launcher: $desktopPath"
 Write-Host "Installed startup shortcut: $lnkPath" -ForegroundColor Green
+Start-Process -FilePath $pythonw -ArgumentList $shortcut.Arguments -WorkingDirectory $repoRoot -WindowStyle Hidden
+Write-Host "Ctrl+Space will reopen Tycho even after Exit."
 Write-Host "Logs will be written to: $(Join-Path $repoRoot 'tycho.log')"

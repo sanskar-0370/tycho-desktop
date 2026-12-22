@@ -34,6 +34,44 @@ class Step:
     value: str = ""
 
 
+_SENSITIVE = re.compile(
+    r"(?i)\b(?:delete|remove|erase|discard|replace|overwrite|reset|uninstall|clear|"
+    r"submit|send|post|publish|share|upload|invite|transfer|pay|buy|purchase|checkout|"
+    r"order|subscribe|donate|install|run|execute|allow|authorize|grant|enable|accept|"
+    r"confirm|agree|yes|ok|continue|sign in|log in|sign out|shut down|restart|"
+    r"password|card|security|billing|administrator)\b"
+)
+
+
+def routine_control(label: str) -> bool:
+    return bool(label.strip()) and not (SECRET.search(label) or _SENSITIVE.search(label))
+
+
+def routine_step(step: Step) -> bool:
+    """Only direct, parsed instructions can use these shortcuts."""
+    if step.kind in {"invoke", "fill"}:
+        return routine_control(step.subject)
+    if step.kind in {"create file", "create folder"}:
+        # A simple name under the user's home, never an arbitrary path.
+        return bool(
+            re.fullmatch(
+                r"[\w -]+(?:\.(?:txt|md|csv))?(?: in (?:my )?(?:desktop|documents|downloads))?",
+                step.subject,
+                re.I,
+            )
+        )
+    return step.kind in {
+        "search",
+        "youtube",
+        "project",
+        "installed",
+        "website",
+        "dictate",
+        "open file",
+        "open document",
+    }
+
+
 def plan(request: str) -> list[Step]:
     """Only split a chain if all clauses resolve before the first action."""
     clauses = re.split(r"\s+(?:and )?then\s+", request, flags=re.I)
@@ -92,6 +130,8 @@ def _single(request: str) -> list[Step]:
         return [Step("fill", m[1], m[2])]
     if m := match(r"(?:click|invoke) (?:the )?(.+?) (button|menu item|link|icon)"):
         return [Step("invoke", m[1], m[2].lower())]
+    if m := match(r"click (?:the )?(play|pause|next|previous|back|forward|search|refresh)"):
+        return [Step("invoke", m[1], "button")]
     if (
         (m := match(r"(?:open|launch|start) (?:installed (?:app )?)?([\w -]+)"))
         and not re.search(r"\b(and|then)\b", m[1], re.I)
@@ -332,12 +372,19 @@ def accessible(step: Step, stop: Callable[[], bool]) -> str:
                     "link": "Hyperlink",
                     "icon": "Button",
                 }
-                control = getattr(root, role[step.value] + "Control")(Name=step.subject)
+                expected = step.subject.casefold()
+
+                def matches(item: object, depth: int) -> bool:
+                    return str(getattr(item, "Name", "")).casefold() == expected
+
+                control = getattr(root, role[step.value] + "Control")(Compare=matches)
                 if not control.Exists(1) or not control.IsEnabled or control.IsOffscreen:
                     raise ValueError("No visible match.")
                 invoke = control.GetInvokePattern()
                 if stop():
                     return "Stopped."
+                if ui.GetForegroundControl().NativeWindowHandle != root.NativeWindowHandle:
+                    raise ValueError("Window changed before click.")
                 invoke.Invoke()
                 return "Control invoked. Check the result in the app."
             edit = root.EditControl(Name=step.subject)

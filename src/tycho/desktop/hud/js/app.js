@@ -52,7 +52,7 @@ function refresh(){
   if(phase==="idle")hint=state.wake_enabled?'Say “Hey Tyco” or “Okay Tyco” · Ctrl + Space':"Press Ctrl + Space to speak";
   if(state.greeting&&["wake","speaking"].includes(phase))hint=state.greeting;
   if(listening&&state.follow_up)hint="Another command? No wake word needed.";
-  if(exiting){title="Powered down";hint="Open Tycho from your desktop to restart."}
+  if(exiting){title="Powered down";hint="With automatic startup, use your command shortcut to restart."}
   if(phase==="executing")hint=state.task.goal.slice(0,60);
   if(state.bindings)hint=hint.replace("Ctrl + Space",state.bindings[0]);
   $("status").textContent=title;$("hint").textContent=hint;
@@ -216,7 +216,7 @@ function receive(data){
     if(!connected){
       connected=true;exiting=false;
       $("link").dataset.health="ok";$("link").lastElementChild.textContent=state.dry_run?"Dry run":"Connected";
-      log("Desktop connected",state.dry_run?"Dry run · Actions disabled":"Local controls available.","ok");
+      log("Desktop connected",state.dry_run?"Dry run · Actions disabled":state.hands_free?"Hands-free · Routine actions run immediately.":"Local controls available.","ok");
       if(!data.mode)selectMode(modes.indexOf(prefs.view),true);
     }
     if("pending" in data)showReview(data.pending);

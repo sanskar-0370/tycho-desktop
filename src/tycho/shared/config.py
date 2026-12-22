@@ -20,6 +20,7 @@ class TychoSettings(BaseSettings):
 
     tycho_core_url: str = "http://127.0.0.1:8765"
     tycho_core_bind: str = "127.0.0.1"
+    tycho_hands_free: bool = False
     gemini_api_key: str = Field(default="", repr=False)
 
     sqlite_db_path: str = "data/tycho_memory.db"

@@ -82,7 +82,7 @@ def test_vision_review_declined_before_input(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("tycho.desktop.control.vision_loop.execute_vision_action", move)
     done = threading.Event()
     loop = VisionControlLoop(
-        TychoSettings(),
+        TychoSettings(tycho_hands_free=False),
         KillSwitch(),
         approve=lambda *_: False,
         capture_fn=lambda: ("image", (1024, 768)),
@@ -110,7 +110,11 @@ def test_screen_permission_and_secret_filter(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("tycho.desktop.bridge.read_screen", read)
     core = Mock()
     app = build_desktop_app(
-        TychoSettings(), core, KillSwitch(), enable_voice_by_default=False, telemetry_interval_s=0
+        TychoSettings(tycho_hands_free=False),
+        core,
+        KillSwitch(),
+        enable_voice_by_default=False,
+        telemetry_interval_s=0,
     )
     with TestClient(app) as client, client.websocket_connect("/ws?live=1") as ws:
         ws.receive_json()
@@ -143,7 +147,10 @@ def test_verified_two_step_plan_and_refusal(tmp_path: Path) -> None:
     assert agent.outcome == "stopped" and not target.exists()
 
 
-def test_capsule_voice_and_text_on_one_bridge(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("cold_start", [False, True])
+def test_capsule_voice_and_text_on_one_bridge(
+    monkeypatch: pytest.MonkeyPatch, cold_start: bool
+) -> None:
     from tycho.desktop.audio.stt import VoiceListener
     from tycho.desktop.audio.wake import WakeWordDaemon
     from tycho.desktop.capsule import Capsule
@@ -167,7 +174,13 @@ def test_capsule_voice_and_text_on_one_bridge(monkeypatch: pytest.MonkeyPatch) -
     hud = Mock()
     monkeypatch.setattr("tycho.desktop.bridge.show_hud", hud)
     listener = VoiceListener()
-    monkeypatch.setattr(listener, "record_command_until_silence", lambda: b"test")
+    connected = threading.Event()
+
+    def record() -> bytes:
+        assert connected.wait(3)
+        return b"test"
+
+    monkeypatch.setattr(listener, "record_command_until_silence", record)
     monkeypatch.setattr(listener, "transcribe", lambda _: "Open GitHub")
     core = Mock()
     app = build_desktop_app(
@@ -177,12 +190,15 @@ def test_capsule_voice_and_text_on_one_bridge(monkeypatch: pytest.MonkeyPatch) -
         enable_voice_by_default=False,
         listener=listener,
         enable_wake_daemon=True,
+        open_capsule=cold_start,
         execute_reflexes=False,
         telemetry_interval_s=0,
     )
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
         ws.receive_json()
-        keys[0].actions[0]()
+        connected.set()
+        if not cold_start:
+            keys[0].actions[0]()
         for site in ["github.com", "youtube.com"]:
             if "youtube" in site:
                 instances[0].dispatch("text", "Open YouTube")

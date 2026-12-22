@@ -24,6 +24,7 @@ import uvicorn
 from tycho.desktop.bridge import CoreBridgeClient, build_desktop_app
 from tycho.desktop.control.reflexes import KillSwitch
 from tycho.desktop.launcher import show_hud
+from tycho.desktop.standby import desktop_session, signal
 from tycho.shared.config import TychoSettings
 
 logger = logging.getLogger(__name__)
@@ -59,8 +60,12 @@ def main() -> None:
     kill_switch = KillSwitch()
     bridge = CoreBridgeClient(settings)
     logging.getLogger("faster_whisper").setLevel(logging.WARNING)
-    hidden = "--no-browser" in sys.argv or "--background" in sys.argv
+    capsule = "--capsule" in sys.argv
+    hidden = "--no-browser" in sys.argv or "--background" in sys.argv or capsule
     fullscreen = "--windowed" not in sys.argv
+    mode = "capsule" if capsule else "background" if hidden else "desktop"
+    if signal("windowed" if not fullscreen else mode):
+        return
     with socket.socket() as listener:
         try:
             listener.bind(("127.0.0.1", 8766))
@@ -79,6 +84,7 @@ def main() -> None:
             bridge,
             kill_switch,
             enable_wake_daemon=True,
+            open_capsule=capsule,
             follow_up_seconds=5.0,
             popup_on_wake="--no-browser" not in sys.argv,
             shutdown=shutdown,
@@ -92,7 +98,8 @@ def main() -> None:
                 daemon=True,
             ).start()
         logger.info("Starting Tycho Desktop Node on 127.0.0.1:8766")
-        server.run(sockets=[listener])
+        with desktop_session():
+            server.run(sockets=[listener])
 
 
 if __name__ == "__main__":

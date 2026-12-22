@@ -6,7 +6,7 @@ Tycho lets you use your Windows PC by voice or by typing. Start with one simple 
 
 ### Start Tycho
 
-If Tycho is running, skip to the typing test. Otherwise, double-click the Tycho desktop shortcut if you have one. You can also open PowerShell in your Tycho project folder and run these two lines.
+If automatic startup is installed, go straight to the typing test. Ctrl + Space works even after you exit Tycho. Otherwise, double-click the Tycho desktop shortcut or run these two lines in PowerShell from your Tycho folder.
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
@@ -50,11 +50,11 @@ Tycho can act with your Windows account’s permissions. Before allowing a chang
 
 ### Practice saying no
 
-Type **“Create file tycho-practice.txt”** and choose **Deny** when Tycho asks. The task should stop before creating a file. This is a safe way to learn what an approval looks like.
+In hands-free mode, a command like **“Click the Play button”** runs right away. To practice refusing a change, type **“Rename tycho-practice.txt to example.txt”** and choose **Deny**. Tycho asks before renaming, even if the file is missing.
 
 - **Esc** interrupts the current task. It cannot undo a click or file change that already happened.
 - **Privacy** pauses the microphone, camera, screen capture and spoken replies. Typed commands can still run.
-- Turning **Voice** off only silences replies. Never dictate passwords or sign-in codes. Close private windows before approving screen access.
+- Turning **Voice** off only silences replies. Never dictate passwords or sign-in codes. Close private windows before asking Tycho to look at your screen.
 
 ### If something goes wrong
 

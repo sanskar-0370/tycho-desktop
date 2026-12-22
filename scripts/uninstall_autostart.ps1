@@ -1,3 +1,12 @@
+$stop = $null
+try {
+    $stop = [System.Threading.EventWaitHandle]::OpenExisting('Local\Tycho.Desktop.stop')
+    [void]$stop.Set()
+} catch [System.Threading.WaitHandleCannotBeOpenedException] {
+    # No current launcher.
+} finally {
+    if ($stop) { $stop.Dispose() }
+}
 $startupDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup"
 $lnkPath = Join-Path $startupDir "TychoAlwaysOn.lnk"
 

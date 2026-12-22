@@ -174,6 +174,7 @@ def build_desktop_app(
     enable_voice_by_default: bool = True,
     telemetry_interval_s: float = 2.5,
     enable_wake_daemon: bool = False,
+    open_capsule: bool = False,
     popup_on_wake: bool = False,
     follow_up_seconds: float = 0,
     shutdown: Callable[[], None] | None = None,
@@ -226,6 +227,7 @@ def build_desktop_app(
         "queue": [],
         "speaking": False,
         "dry_run": not execute_reflexes,
+        "hands_free": settings.tycho_hands_free and execute_reflexes,
     }
 
     async def _broadcast(payload: Payload, *, extended: bool = False) -> None:
@@ -413,6 +415,8 @@ def build_desktop_app(
                 if enable_wake_daemon:
                     wake_daemon.start()
                     _spawn(_monitor())
+                    if open_capsule:
+                        _spawn(_capsule_action("toggle", ""))
                     if listener is None:
                         _spawn(asyncio.to_thread(stt.warm_up))
                         if tts.neural is not None:
@@ -568,7 +572,7 @@ def build_desktop_app(
                     return _reply(
                         "vision", "Preview: screen control disabled.", "local", "completed"
                     )
-                if execute_reflexes:
+                if not settings.tycho_hands_free:
                     turn = generation
                     allowed = (live or capsule.visible) and await review.request(
                         "control_mouse_and_keyboard", {"goal": extract_control_goal(request)}
@@ -579,8 +583,9 @@ def build_desktop_app(
             if not execute_reflexes:
                 return _reply("vision", "Preview: screen analysis disabled.", "local", "completed")
             turn = generation
-            if not (live or capsule.visible) or not await review.request(
-                "read_screen_once", {"goal": text}
+            if not (live or capsule.visible) or (
+                not settings.tycho_hands_free
+                and not await review.request("read_screen_once", {"goal": text})
             ):
                 return _reply("vision", "Screen reading cancelled.", "local", "stopped")
             async with screen_lock:

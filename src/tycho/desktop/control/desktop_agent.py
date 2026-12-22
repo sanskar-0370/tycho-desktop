@@ -19,7 +19,7 @@ from tycho.desktop.control.browser import (
 from tycho.desktop.control.reflexes import KillSwitch
 from tycho.desktop.control.spotify import PlaybackError, play_spotify, playback_query
 from tycho.desktop.control.terminal import read_text_file, run_powershell, write_text_file
-from tycho.desktop.control.workflows import PRIVATE, SECRET, perform, plan
+from tycho.desktop.control.workflows import PRIVATE, SECRET, perform, plan, routine_step
 from tycho.shared.config import TychoSettings
 
 logger = logging.getLogger(__name__)
@@ -287,7 +287,7 @@ class DesktopAgent:
                             "maximize",
                             "restore",
                             "arrange",
-                        }:
+                        } and not (self._settings.tycho_hands_free and routine_step(step)):
                             args = {"target": step.subject, "value": step.value}
                             if not self._approve or not self._approve(step.kind, args):
                                 self.outcome = "stopped"
@@ -379,6 +379,14 @@ class DesktopAgent:
                     "launch_app",
                     "open_tabs",
                 }
+                if self._settings.tycho_hands_free:
+                    if tool == "launch_app" and not args.get("args"):
+                        sensitive = str(args.get("app", "")).lower() not in APP_ALIASES
+                    elif tool == "open_tabs":
+                        urls = args.get("urls")
+                        sensitive = not isinstance(urls, list) or not all(
+                            str(url).lower() in URL_SHORTCUTS for url in urls
+                        )
                 proposed = json.dumps([tool, args], sort_keys=True, ensure_ascii=False)
                 if proposed in attempted:
                     return "Stopped a repeated action. Check the last result."

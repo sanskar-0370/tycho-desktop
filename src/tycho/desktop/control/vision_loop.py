@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from tycho.desktop.control.reflexes import KillSwitch
+from tycho.desktop.control.workflows import SECRET, routine_control
 from tycho.shared.config import TychoSettings
 
 logger = logging.getLogger(__name__)
@@ -85,8 +86,13 @@ def parse_vision_action(raw: str) -> dict[str, Any]:
         return {"action": "done", "reason": "Unparseable model response."}
     if not isinstance(data, dict):
         return {"action": "done", "reason": "Invalid action payload."}
+    kind = str(data.get("action", "done")).lower().strip()
+    if kind in {"click", "double_click", "right_click", "move", "drag"}:
+        coords = ("x", "y", "end_x", "end_y") if kind == "drag" else ("x", "y")
+        if any(k not in data or not 0 <= float(data[k]) <= 1000 for k in coords):
+            raise ValueError("Missing or invalid pointer coordinates.")
     return {
-        "action": str(data.get("action", "done")).lower().strip(),
+        "action": kind,
         "end_x": float(data.get("end_x", 500)),
         "end_y": float(data.get("end_y", 500)),
         "x": float(data.get("x", 500)),
@@ -98,6 +104,52 @@ def parse_vision_action(raw: str) -> dict[str, Any]:
         "amount": int(data.get("amount", 0)),
         "reason": str(data.get("reason", "")),
     }
+
+
+def _pointer_label(x: int, y: int, target: int) -> str:
+    """Verify the actual control under a proposed click, independent of model text."""
+    if sys.platform != "win32" or not target:
+        return ""
+    try:
+        gui = import_module("win32gui")
+        if gui.GetAncestor(gui.WindowFromPoint((x, y)), 2) != target:
+            return ""
+        ui = import_module("uiautomation")
+        with ui.UIAutomationInitializerInThread():
+            item = ui.ControlFromPoint(x, y)
+            if item and item.IsEnabled and not item.IsPassword and not item.IsOffscreen:
+                return str(item.Name).strip()
+    except Exception:
+        logger.debug("Could not verify click target.")
+    return ""
+
+
+def routine_input(goal: str, action: dict[str, Any], size: tuple[int, int], target: int) -> bool:
+    kind = action["action"]
+    if kind in {"move", "scroll"}:
+        return True
+    if kind == "hotkey":
+        return tuple(str(k).lower() for k in action["keys"]) in {
+            ("tab",),
+            ("shift", "tab"),
+            ("ctrl", "tab"),
+            ("ctrl", "shift", "tab"),
+            ("ctrl", "f"),
+            ("left",),
+            ("right",),
+            ("up",),
+            ("down",),
+            ("pgup",),
+            ("pgdn",),
+        }
+    if kind in {"click", "right_click", "double_click"}:
+        x, y = normalized_to_screen(action["x"], action["y"], *size)
+        label = _pointer_label(x, y, target).casefold()
+        return routine_control(label) and (
+            label in {"back", "forward", "play", "pause", "search", "next", "previous"}
+            or re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", goal.casefold()) is not None
+        )
+    return False
 
 
 def _capture_screen_b64(max_width: int = 1024) -> tuple[str, tuple[int, int]]:
@@ -284,8 +336,6 @@ class VisionControlLoop:
                 action = parse_vision_action(raw)
                 if "x" not in action:
                     raise ValueError(action["reason"])
-                from tycho.desktop.control.workflows import SECRET
-
                 fields = {
                     "click": ["x", "y"],
                     "double_click": ["x", "y"],
@@ -309,18 +359,19 @@ class VisionControlLoop:
                     self._record("Repeated or protected action stopped.", on_step)
                     return
                 previous = signature
-                if (
-                    execute
-                    and action["action"] != "done"
-                    and (
-                        not self.approve
-                        or not self.approve("screen_input", proposed)
-                        or self.should_abort()
+                if execute and kind != "done":
+                    automatic = self._settings.tycho_hands_free and routine_input(
+                        goal, action, screen_size, target
                     )
-                ):
-                    self.outcome = "stopped"
-                    self._record("Screen action cancelled.", None)
-                    return
+                    if not automatic and (
+                        not self.approve or not self.approve("screen_input", proposed)
+                    ):
+                        self.outcome = "stopped"
+                        self._record("Screen action cancelled.", None)
+                        return
+                    if self.should_abort():
+                        self._record("Screen action cancelled.", None)
+                        return
                 if target and kind != "done":
                     gui = import_module("win32gui")
                     if gui.GetForegroundWindow() != target:

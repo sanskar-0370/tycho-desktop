@@ -25,7 +25,9 @@ Start with one PC. **Opening known apps and sites requires no bot token, AI mode
 
 In **Settings → Windows shortcuts**, assign two distinct combinations of Ctrl or Alt, optional Shift, and a letter, digit or Space. Save, exit Tycho and restart. Check the status beside each shortcut. Another program may already own it.
 
-| Try this | What Tycho does |
+Set `TYCHO_HANDS_FREE=true` in your local `.env` and restart to skip routine prompts. This covers searches, named buttons such as “Click Play”, field fills, dictation, simple new files, on-demand screen reading and ordinary navigation. Keep private content off screen. Anyone or any audio within microphone range could trigger actions. Tycho still reviews sensitive or unverified clicks, model-generated shell and file operations, and process termination. Use `false` to restore the default prompts.
+
+| Try this | What Tycho does by default |
 | --- | --- |
 | `Arrange Chrome and VS Code side by side` | Finds two unique windows and checks their new positions. |
 | `Open Chrome and search for the latest Python documentation` | Requests permission before passing the search to Chrome. |
@@ -71,7 +73,7 @@ The HUD is served at `http://127.0.0.1:8766`. A missing Core is normal on a sing
 | --- | --- |
 | Local speech output | Run `python .\scripts\install_voice.py`. It verifies the Kokoro model and voices against SHA-256 checksums and stores them in `data/voice/`. Windows speech is the local fallback. |
 | Chat, task planning and screen analysis | Install [Ollama for Windows](https://ollama.com/download/windows), start it, then run `ollama pull gemma4:e2b`. Check `ollama list`. The [model](https://ollama.com/library/gemma4) runs with thinking disabled and a 2,048-token context. |
-| Automatic start at sign-in | Run `.\scripts\install_autostart.ps1`. It creates a desktop shortcut and starts Tycho in the background at future sign-ins. Remove the startup entry with `.\scripts\uninstall_autostart.ps1`. |
+| Automatic start at sign-in | Run `.\scripts\install_autostart.ps1`. It creates a desktop shortcut and starts Tycho in the background now and at future sign-ins. Ctrl + Space also works after Exit. Remove the startup entry with `.\scripts\uninstall_autostart.ps1`. |
 | Spotify playback | Sign in to the English Windows Spotify desktop app. Playback depends on your account, available tracks and Spotify's interface. |
 | Telegram and cross-device memory | Follow [Set up Telegram](#set-up-telegram). Docker is optional. |
 
@@ -83,14 +85,14 @@ The HUD is served at `http://127.0.0.1:8766`. A missing Core is normal on a sing
 | **Hey Tycho, open GitHub and YouTube** | Both sites open without a second recording. Omit the wake phrase when typing. |
 | **Open Spotify and play my most played song** | Tycho checks the monthly top tracks. If missing, it tries track one from **On Repeat** and names that source. It checks the title and player state before reporting playback. |
 | **Task, list the folders in Downloads** | Ollama can propose a local file or PowerShell step. Inspect the proposed action before approving. |
-| **Automate, open Notepad** | Asks for permission to use screen images, keyboard and mouse for the goal. Watch the actions and stop if the target changes. |
+| **Automate, open Notepad** | By default, asks for permission to use screen images, keyboard and mouse for the goal. Watch the actions and stop if the target changes. |
 
 After a spoken result, start another command within **five seconds**. Silence or **“That's all”** returns to standby. Press **Esc** or say **“stop”** or **“abort”** to interrupt automation. An action already sent to an app may finish.
 
 ### Reopen and control Tycho
 
 - **Ctrl + Space** opens Tycho Command. **Ctrl + Shift + Space** restores the full HUD. Closing the HUD leaves the background process running.
-- **Settings → Exit Tycho** stops the listener. To restart, double-click the installed **Tycho** shortcut or rerun `python -m tycho.desktop.main`. Add `--background` to start hidden or `--windowed` to open in a regular window.
+- **Settings → Exit Tycho** stops the assistant and microphone. With automatic startup installed, only the shortcut listener stays active. Press **Ctrl + Space** to restart. Otherwise double-click the **Tycho** shortcut or rerun `python -m tycho.desktop.main`. Add `--background` to start hidden or `--windowed` to open in a regular window.
 - **F11** toggles full screen. **Alt + 1–4** selects Full, Stream, Core or Focus. Drag panel titles to float or dock them. Resize with the inner borders. Settings includes reduced motion and a startup animation switch.
 - **Privacy** pauses Tycho's microphone, camera, screen capture and speech for the session. Typed commands still run. Muting spoken replies alone leaves the microphone available.
 

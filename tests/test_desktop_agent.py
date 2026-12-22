@@ -30,7 +30,9 @@ def test_reviewed_file_shell_and_browser_sequence(
     monkeypatch.setattr("tycho.desktop.control.desktop_agent.open_browser_tabs", browser)
     approve = Mock(return_value=True)
     finished = threading.Event()
-    agent = DesktopAgent(TychoSettings(), KillSwitch(), llm_fn=model, approve=approve)
+    agent = DesktopAgent(
+        TychoSettings(tycho_hands_free=False), KillSwitch(), llm_fn=model, approve=approve
+    )
     assert agent.start("Task with four steps", on_done=lambda _: finished.set())
     assert finished.wait(3)
     assert target.read_text(encoding="utf8") == "test note"
