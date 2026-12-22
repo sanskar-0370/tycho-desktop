@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import webbrowser
+from importlib import import_module
 from typing import Any
 
 from tycho.desktop.launcher import HUD_URL, bring_hud_to_foreground, find_chromium_browser, show_hud
@@ -88,6 +90,22 @@ def launch_app(
         browser = find_chromium_browser()
         if browser and browser.stem.lower() == cmd[0]:
             exe = str(browser)
+    if (
+        sys.platform == "win32"
+        and not shutil.which(exe)
+        and key in {"chrome", "edge", "spotify", "vscode", "vs code", "visual studio code"}
+    ):
+        reg = import_module("winreg")
+        for hive in (reg.HKEY_CURRENT_USER, reg.HKEY_LOCAL_MACHINE):
+            try:
+                subkey = (
+                    "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + cmd[0] + ".exe"
+                )
+                with reg.OpenKey(hive, subkey) as app:
+                    exe = str(reg.QueryValue(app, None)).strip('"')
+                break
+            except OSError:
+                continue
     try:
         subprocess.Popen([exe, *cmd[1:]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {"ok": True, "cmd": [exe, *cmd[1:]]}

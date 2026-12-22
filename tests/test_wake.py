@@ -136,6 +136,8 @@ def test_voice_handoff_without_hud(
         return result
 
     listener = Mock(spec=VoiceListener)
+    listener.interrupt = threading.Event()
+    listener.microphone_ready = threading.Event()
     listener.record_command_until_silence.side_effect = record
     listener.transcribe.side_effect = bytes.decode
     core = Mock(spec=CoreBridgeClient)

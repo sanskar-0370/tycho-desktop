@@ -37,6 +37,12 @@ desktop = [
     "pyautogui>=0.9.54",
     "keyboard>=0.13.5",
     "pywin32>=306; sys_platform == 'win32'",
+    "winrt-windows-media-ocr; sys_platform == 'win32'",
+    "winrt-windows-graphics-imaging; sys_platform == 'win32'",
+    "winrt-windows-storage-streams; sys_platform == 'win32'",
+    "winrt-windows-foundation; sys_platform == 'win32'",
+    "winrt-windows-foundation-collections; sys_platform == 'win32'",
+    "winrt-windows-globalization; sys_platform == 'win32'",
     "uiautomation==2.0.29; sys_platform == 'win32'",
     "websockets>=13.0",
 ]

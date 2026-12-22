@@ -57,6 +57,8 @@ class VoiceListener:
         idle_unload_s: float = 120.0,
     ) -> None:
         self._speaking_event = speaking_event or threading.Event()
+        self.level = 0.0
+        self.interrupt = threading.Event()
         self.muted = threading.Event()
         self.microphone_ready = threading.Event()
         self._model_size = model_size
@@ -150,13 +152,18 @@ class VoiceListener:
                 # A wake phrase can begin at any point, even just before an idle timeout.
                 # Keep the stream open between phrases with only 300 ms of pre-roll.
                 while len(chunks) < max_blocks:
-                    if self.muted.is_set() or (cancel is not None and cancel.is_set()):
+                    if (
+                        self.interrupt.is_set()
+                        or self.muted.is_set()
+                        or (cancel is not None and cancel.is_set())
+                    ):
                         return b""
                     if self._speaking_event.is_set():
                         break
                     data, _overflowed = stream.read(block_frames)
                     mono = data[:, 0].copy()
                     rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+                    self.level = rms
                     chunks.append(mono)
                     if rms >= threshold:
                         heard_speech = True
@@ -176,6 +183,9 @@ class VoiceListener:
             logger.warning("Microphone capture failed: %s", exc)
             return b""
 
+        finally:
+            self.level = 0
+            self.microphone_ready.clear()
         if not chunks or not heard_speech:
             return b""
         audio = np.concatenate(chunks).astype(np.float32)

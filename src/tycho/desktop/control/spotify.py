@@ -192,6 +192,28 @@ class SpotifyDesktop:
         return None
 
     def select(self, query: str) -> Track:
+        playlist = re.fullmatch(r"(?:my )?playlist(?: called| named)?(?: (.+))?", query, re.I)
+        if playlist:
+            title = playlist[1]
+            if not title:
+                raise PlaybackError(
+                    "Please name the playlist. Say play playlist followed by its name on Spotify."
+                )
+            links = self.root.HyperlinkControl(
+                Name=title, Compare=lambda c, _: "/playlist/" in str(c.GetPropertyValue(30045))
+            )
+            if not links.Exists(1):
+                raise PlaybackError("I couldn't find that named playlist in your visible library.")
+            match = re.search(r"/playlist/([a-zA-Z0-9]{22})", str(links.GetPropertyValue(30045)))
+            if not match:
+                raise PlaybackError("Unable to verify the playlist link.")
+            self._check()
+            self._open("spotify:playlist:" + match[1])
+            grid = self.root.DataGridControl(Name=title)
+            track = self._wait(lambda: self._track(grid, "from " + title), 8)
+            if not isinstance(track, Track):
+                raise PlaybackError("Unable to verify the first track.")
+            return track
         top = bool(_TOP.fullmatch(query))
         if top:
             grid = self._top_tracks()

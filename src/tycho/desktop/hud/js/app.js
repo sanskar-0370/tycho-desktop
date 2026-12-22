@@ -54,6 +54,7 @@ function refresh(){
   if(listening&&state.follow_up)hint="Another command? No wake word needed.";
   if(exiting){title="Powered down";hint="Open Tycho from your desktop to restart."}
   if(phase==="executing")hint=state.task.goal.slice(0,60);
+  if(state.bindings)hint=hint.replace("Ctrl + Space",state.bindings[0]);
   $("status").textContent=title;$("hint").textContent=hint;
   if($("genesis").hidden||document.body.classList.contains("assemble"))eye.state(phase);
   $("running").hidden=!state.task;
@@ -176,7 +177,7 @@ buttons.forEach((b,i)=>{
 function command(text){
   text=text.trim();
   if(!text||!send("command",{text,brain:prefs.brain}))return;
-  log("You",text);processing=true;signal("");
+  log("You",/password|passcode|api key|bot token|otp|\d{6,14}:[\w-]{30,}|gh[pousr]_|sk-[\w-]{24,}/i.test(text)?"Protected input":text);processing=true;signal("");
   return true;
 }
 $("console").onsubmit=e=>{e.preventDefault();if(command($("prompt").value))$("prompt").value=""};
@@ -197,7 +198,16 @@ function showReview(request){
   if(!box.open)box.showModal();
 }
 
+$("save-keys").onclick=()=>send("shortcuts",{command:$("command-key").value,desktop:$("desktop-key").value});
 function receive(data){
+  if(data.type==="shortcuts")$("key-result").textContent=data.message;
+  if(data.bindings){
+    [$("command-key").value,$("desktop-key").value]=data.bindings;
+    $("key-result").textContent=data.bindings.map((s,i)=>s+" "+(data.registered[i]?"active":"unavailable")).join(" · ");
+    document.querySelectorAll("kbd").forEach(k=>{if(k.textContent.includes("Ctrl"))k.textContent=data.bindings[0]});
+  }
+  if("mic_active" in data)$("speak-btn").classList.toggle("mic-active",data.mic_active);
+  if("capture" in data)$("vision-btn").classList.toggle("mic-active",data.capture);
   if(data.type==="state"){
     Object.assign(state,data);
     if("can_exit" in data)$("exit").hidden=!data.can_exit;
@@ -327,7 +337,7 @@ presets[1].click();setInterval(tick,500);
 window.addEventListener("keydown",e=>{
   if(e.repeat||document.querySelector("dialog[open]"))return;
   if(e.key==="Escape")$("abort").click();
-  if(e.ctrlKey&&e.code==="Space"){e.preventDefault();if(!state.hotkey)$("speak-btn").click()}
+  if(e.ctrlKey&&!e.shiftKey&&e.code==="Space"){e.preventDefault();if(!state.hotkey)$("speak-btn").click()}
   if(e.altKey&&/^[1-4]$/.test(e.key)){e.preventDefault();selectMode(Number(e.key)-1)}
 });
 renderKeys();appearance();instruments({asus:null,lenovo:null,ollama:null});refresh();

@@ -12,6 +12,7 @@ from tycho.desktop.audio.stt import (
     is_wake_phrase,
     strip_wake_phrase,
 )
+from tycho.desktop.shortcuts import Shortcuts
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class WakeWordDaemon:
         on_wake: Callable[[str], None],
         *,
         hotkey: str = "ctrl+space",
+        shortcuts: Shortcuts | None = None,
         enable_voice_wake: bool = True,
         abort_active: Callable[[str], bool] | None = None,
         cooldown_s: float = 1.5,
@@ -40,6 +42,7 @@ class WakeWordDaemon:
         self._listener = listener
         self._speaking_event = speaking_event
         self._on_wake = on_wake
+        self.shortcuts = shortcuts
         self._hotkey = hotkey
         self._enable_voice_wake = enable_voice_wake
         self._abort_active = abort_active
@@ -55,6 +58,8 @@ class WakeWordDaemon:
 
     @property
     def hotkey_registered(self) -> bool:
+        if self.shortcuts:
+            return self.shortcuts.registered[0]
         return self._hotkey_handle is not None
 
     @property
@@ -96,6 +101,10 @@ class WakeWordDaemon:
         try:
             import keyboard  # type: ignore[import-untyped]
 
+            if self.shortcuts:
+                self.shortcuts.start()
+                self._escape_handle = keyboard.on_press_key("esc", lambda _: self._escape())
+                return
             self._hotkey_handle = keyboard.add_hotkey(
                 self._hotkey,
                 lambda: self._fire(""),
@@ -135,8 +144,6 @@ class WakeWordDaemon:
                 except Exception:
                     logger.exception("Voice stop failed")
                 continue
-            if transcript:
-                logger.debug("Wake listener heard: %r", transcript)
             matched, inline = match_wake_transcript(transcript)
             if matched:
                 logger.info("Wake phrase detected (inline=%s)", bool(inline))
@@ -157,6 +164,13 @@ class WakeWordDaemon:
     def stop(self) -> None:
         self._stop_event.set()
         self._paused.set()
+        if self.shortcuts and sys.platform == "win32":
+            self.shortcuts.stop()
+            if self._escape_handle is not None:
+                import keyboard
+
+                keyboard.unhook(self._escape_handle)
+                self._escape_handle = None
         if self._hotkey_handle is not None and sys.platform == "win32":
             try:
                 import keyboard
