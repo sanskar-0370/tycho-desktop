@@ -18,12 +18,12 @@ server's model context budget stay compatible.
 
 Sign in to Windows and keep the computer awake. The optional startup shortcut runs Tycho
 in the background. Double-click **Tycho** on the desktop to start it manually
-or reopen the HUD. The shortcut, wake word and **Ctrl + Space** bring Tycho
+or reopen the HUD. The desktop shortcut, wake word and **Ctrl + Shift + Space** bring Tycho
 to full screen. Press **F11** to leave full screen. Closing the HUD keeps the
 listener available.
 
 - Say **Hey Tyco** or **Okay Tyco**, wait for a short reply and the
-  chime, then say **Open GitHub**. **Ctrl + Space** uses the same handoff.
+  chime, then say **Open GitHub**. **Ctrl + Space** opens the command capsule and starts listening.
 - For a single utterance, say **Hey Tyco, open GitHub and YouTube**. Tycho
   skips the greeting and uses the command it already heard.
 - After a spoken result, start your next command within five seconds.

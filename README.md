@@ -17,14 +17,36 @@ Start with one PC. **Opening known apps and sites requires no bot token, AI mode
 > [!IMPORTANT]
 > This is an alpha desktop automation tool. It runs with your Windows permissions. Start as a regular user, review requested actions and keep the machine attended during automation. The screenshots show a dry run. The normal launcher performs actions.
 
+## Tycho Command for Windows
+
+![Tycho Command capsule, captured in its own test window](docs/images/tycho-command.png)
+
+**Ctrl + Space** opens the compact command window on the active display and starts listening. Click the text field to type instead. Press the shortcut again or **Esc** to cancel. **Ctrl + Shift + Space** brings back the full desktop HUD. A spoken wake still opens the full HUD.
+
+In **Settings → Windows shortcuts**, assign two distinct combinations of Ctrl or Alt, optional Shift, and a letter, digit or Space. Save, exit Tycho and restart. Check the status beside each shortcut. Another program may already own it.
+
+| Try this | What Tycho does |
+| --- | --- |
+| `Arrange Chrome and VS Code side by side` | Finds two unique windows and checks their new positions. |
+| `Open Chrome and search for the latest Python documentation` | Requests permission before passing the search to Chrome. |
+| `Find the PDF I downloaded yesterday` | Checks local creation dates in Downloads. |
+| `Create file practice.txt then rename practice.txt to sample.txt` | Asks before each step. Relative file names start in your home directory. |
+| `Fill the City field with Pune` | Uses the active application's accessible field name, asks permission and checks the value. |
+| `Read what is currently on my screen` | Requests permission. Tries accessible labels, Windows OCR and local screen analysis. |
+| `Open Notepad and write down what I dictate` | Speak this command, wait for the dictation prompt and dictate one short passage. Requires an empty, accessible Notepad editor. |
+
+For a visual action, try `Automate, scroll down`. Review each input before allowing it. Screen analysis targets local Ollama on port 11434. Vision coordinates use the primary screen. The capsule and window arrangement use monitor work areas. Labels and layouts vary by app, so stay present. **Stop** prevents later actions but cannot undo completed actions.
+
+Read the [beginner handbook](docs/handbook.md), [download the PDF](output/pdf/tycho-handbook.pdf) or inspect the [test report](docs/command-validation.md).
+
 ## Install on Windows
 
-Use Windows 11 x64, [Git for Windows](https://git-scm.com/download/win), [Python 3.11 x64](https://www.python.org/downloads/windows/) or a newer compatible version, and Chrome or Edge for the full-screen window. Enable microphone access for desktop apps if you plan to speak. Allow time for the first model downloads.
+Use Windows 11 x64, [Git for Windows](https://git-scm.com/download/win), [Python 3.11 x64](https://www.python.org/downloads/windows/) or a newer compatible version with Tcl/Tk enabled, and Chrome or Edge for the full-screen window. Enable microphone access for desktop apps if you plan to speak. Allow time for the first model downloads.
 
 **1.** Open PowerShell in the folder where you keep projects. Create an isolated environment and install the desktop components.
 
 ```powershell
-git clone https://github.com/sanskar-0370/tycho-desktop.git
+git clone --branch codex/voice-command https://github.com/sanskar-0370/tycho-desktop.git
 Set-Location tycho-desktop
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -67,7 +89,7 @@ After a spoken result, start another command within **five seconds**. Silence or
 
 ### Reopen and control Tycho
 
-- **Ctrl + Space** brings the running assistant forward and starts listening. Closing the HUD leaves the background process running.
+- **Ctrl + Space** opens Tycho Command. **Ctrl + Shift + Space** restores the full HUD. Closing the HUD leaves the background process running.
 - **Settings → Exit Tycho** stops the listener. To restart, double-click the installed **Tycho** shortcut or rerun `python -m tycho.desktop.main`. Add `--background` to start hidden or `--windowed` to open in a regular window.
 - **F11** toggles full screen. **Alt + 1–4** selects Full, Stream, Core or Focus. Drag panel titles to float or dock them. Resize with the inner borders. Settings includes reduced motion and a startup animation switch.
 - **Privacy** pauses Tycho's microphone, camera, screen capture and speech for the session. Typed commands still run. Muting spoken replies alone leaves the microphone available.
@@ -115,7 +137,7 @@ The desktop uses the lowest configured numeric ID for its conversation history. 
 ## Privacy and security
 
 - Keep the HUD, Core and Ollama on loopback. These local APIs trust the host. A Telegram ID alone cannot authenticate a network client. Avoid public port forwarding.
-- Whisper runs locally after download. If the local neural voice is unavailable, some replies can use online Edge speech. Screen analysis sends an image to your configured Ollama host. Review endpoints before handling private material.
+- Whisper runs locally after download. If the local neural voice is unavailable, some replies can use online Edge speech. Screen analysis uses Windows accessibility, local OCR or loopback Ollama. Other model-driven actions can use your configured Ollama host. Review endpoints before handling private material.
 - Core stores conversations in `data/tycho_memory.db`. Protect the database, logs, browser profile and `.env` as private files. Share only the blank [configuration template](.env.example).
 - If a token was shared or committed, revoke it in [BotFather](https://t.me/BotFather), generate a replacement, update your private configuration and restart Core. Git ignores do not remove old commits. Follow [GitHub's exposed credential guidance](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
 
