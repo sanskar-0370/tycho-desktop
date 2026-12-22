@@ -4,7 +4,7 @@
 
 **A voice-controlled Windows desktop with a live view of what the assistant is doing.**
 
-[Install on Windows](#install-on-windows) · [Try a command](#try-a-command) · [Set up Telegram](#set-up-telegram) · [Run the checks](#run-the-checks)
+[Start here · 4 pages](docs/start-here.md) · [Download the short PDF](output/pdf/tycho-start-here.pdf) · [Install on Windows](#install-on-windows) · [Try a command](#try-a-command) · [Set up Telegram](#set-up-telegram)
 
 </div>
 
@@ -37,7 +37,7 @@ In **Settings → Windows shortcuts**, assign two distinct combinations of Ctrl 
 
 For a visual action, try `Automate, scroll down`. Review each input before allowing it. Screen analysis targets local Ollama on port 11434. Vision coordinates use the primary screen. The capsule and window arrangement use monitor work areas. Labels and layouts vary by app, so stay present. **Stop** prevents later actions but cannot undo completed actions.
 
-Read the [beginner handbook](docs/handbook.md), [download the PDF](output/pdf/tycho-handbook.pdf) or inspect the [test report](docs/command-validation.md).
+The [four-page beginner’s guide](docs/start-here.md) covers daily use, troubleshooting and a first Python edit. For individual functions, look them up in the [full technical reference](docs/handbook.md) or its [PDF](output/pdf/tycho-handbook.pdf). See the [test report](docs/command-validation.md) for verification details.
 
 ## Install on Windows
 

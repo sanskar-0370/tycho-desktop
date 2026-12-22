@@ -1,5 +1,7 @@
 # TYCHO · A field guide to the desktop assistant
 
+**New to Tycho?** Start with the [four-page guide](start-here.md) or [download its PDF](../output/pdf/tycho-start-here.pdf). Use this longer reference when you need to look up a specific feature or function.
+
 Learn the system by following one request, then change a small part and test it. This edition describes the Windows command feature branch. Examples use disposable data.
 
 ## Contents
