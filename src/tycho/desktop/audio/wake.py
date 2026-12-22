@@ -103,7 +103,9 @@ class WakeWordDaemon:
 
             if self.shortcuts:
                 self.shortcuts.start()
-                self._escape_handle = keyboard.on_press_key("esc", lambda _: self._escape())
+                # The Windows keyboard backend reports a virtual Escape without
+                # a hardware scan code as negative VK_ESCAPE (27).
+                self._escape_handle = keyboard.on_press_key(("esc", -27), lambda _: self._escape())
                 return
             self._hotkey_handle = keyboard.add_hotkey(
                 self._hotkey,
