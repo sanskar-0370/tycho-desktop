@@ -18,6 +18,8 @@ The optional Chromium toolbar launcher lives in [skydive](../skydive). In Chrome
 
 ## Test the command
 
+For a specific film, try **“Play Doomsday trailer on YouTube”** or **“Hey Tycho, could you play the Doomsday trailer, please?”** Tycho checks the title, skips reactions and concept trailers, and prefers matching uploads from verified channels. If you omit the platform for a trailer, Tycho uses YouTube. If a playback command is unclear, it asks for the missing details locally.
+
 1. In Tycho, type **Play the latest trailer uploaded by Warner Bros. on YouTube** and press Enter.
 2. Watch the dedicated browser open the [official channel](https://www.youtube.com/channel/UCjmJDM5pRKbUlVIzDYYWb6g/videos) in Latest order. Tycho selects the first matching trailer, including official teaser trailers. It skips announcements such as “Trailer Tomorrow.”
 3. Wait for the video to advance. A results page, paused player or advertisement cannot count as success. Expect **Playing on YouTube** and the selected title, with zero terminal or Tycho permission prompts. Use **Stop** to pause playback or cancel a pending task.
@@ -28,6 +30,8 @@ For live verification, use the two commands below in the activated environment. 
 ~~~powershell
 python scripts/check_youtube.py --hud
 python scripts/check_youtube.py
+python scripts/check_youtube.py --doomsday
+python scripts/check_youtube.py --doomsday --hud
 ~~~
 
 The checks disable hands-free mode and fail if a review, planner, PowerShell or Core call occurs. They exercise typed commands. The ordinary test suite supplies a simulated transcript for the microphone path.

@@ -624,9 +624,17 @@ def build_desktop_app(
         if is_agent_task(request):
             return await _start_task(request, source)
 
-        reflex = handle_reflex(text, kill_switch, execute=execute_reflexes)
+        reflex = handle_reflex(request, kill_switch, execute=execute_reflexes)
         if reflex.handled:
             return _reply("reflex", reflex.response, "local-reflex", "completed")
+
+        if re.match(r"^(?:play|watch)\b", request, re.I):
+            return _reply(
+                "desktop",
+                "What should I play? Include a title and say YouTube or Spotify.",
+                "local",
+                "error",
+            )
 
         reply = await bridge_client.send_command(
             user_id=default_user_id, text=text, brain=brain, source=source

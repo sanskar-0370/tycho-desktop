@@ -21,7 +21,8 @@ _WARNER = re.compile(r"\b(?:warner\s+(?:bros|brothers)\.?|wb)\b", re.I)
 _LATEST = re.compile(r"\b(?:latest|newest|most recent)\b", re.I)
 _SKIP = re.compile(
     r"\b(?:tomorrow|countdown|reaction|breakdown|behind the scenes|making of|"
-    r"coming soon|premieres? (?:in|on|at)|sneak peek|fan made|parody|tv spot)\b",
+    r"coming soon|premieres? (?:in|on|at)|sneak peek|fan[ -]?made|concept|parody|"
+    r"explained|review|fake|tv spot)\b",
     re.I,
 )
 
@@ -39,21 +40,50 @@ class Request:
 def youtube_request(text: str) -> Request | None:
     text = " ".join(text.strip(" .?!").split())
     text = re.sub(r"^(?:task|agent|automate)[,: ]+", "", text, flags=re.I)
-    text = re.sub(r"\byou tube\b", "YouTube", text, flags=re.I)
-    opened = re.match(r"^(?:open|launch) youtube[, ]+(?:and then |and |then )?", text, re.I)
+    text = re.sub(r"\byou[ -]?tube(?:\.com)?\b", "YouTube", text, flags=re.I)
+    text = re.sub(r"(?:[,\s]+(?:please|for me|right now|now|thanks))+$", "", text, flags=re.I)
+    text = re.sub(r"^(?:i want to|i'd like to|let's) (watch|play) ", r"\1 ", text, flags=re.I)
+    opened = re.match(
+        r"^(?:(?:open|launch|go to|on|in) )?youtube[,.: ]+(?:and then |and |then )?",
+        text,
+        re.I,
+    )
     if opened:
         text = text[opened.end() :]
-    match = re.fullmatch(r"(?:find and )?(?:play|watch|show me)\s+(.+)", text, re.I)
+    search = re.fullmatch(
+        r"(?:search youtube for|search for|find) (.+?) (?:and then|and|then) play (?:it|the video)",
+        text,
+        re.I,
+    )
+    if search and (opened or "youtube" in text.lower()):
+        text = "play " + search[1]
+    match = re.fullmatch(
+        r"(?:please )?(?:find and |search and )?(?:play|watch|show me|put on)"
+        r"[,\s]+(?:(?:for )?me )?(.+)",
+        text,
+        re.I,
+    )
     if not match:
         return None
     query = match[1]
-    site = re.search(r"\s+(?:on|from|using) youtube(?: please)?$", query, re.I)
+    first = re.match(r"(?:on|from|in) youtube[,: ]+", query, re.I)
+    if first:
+        query = query[first.end() :]
+    site = re.search(
+        r"[,\s.]+(?:(?:on|from|using|in|via) )?(?:the )?youtube(?: app)?"
+        r"(?: (?:on|in) (?:my )?(?:browser|desktop|pc))?$",
+        query,
+        re.I,
+    )
     if site:
         query = query[: site.start()].strip(" ,.")
-    latest = bool(_LATEST.search(query) and re.search(r"\btrailer\b", query, re.I))
-    warner = latest and _WARNER.search(query) and "spotify" not in query.lower()
-    if not (site or opened or warner):
+    query = re.sub(r"[,\s]+(?:please|for me)$", "", query, flags=re.I).strip(' "“”')
+    trailer = re.search(r"\btrailer\b", query, re.I)
+    if not query or re.search(r"\b(?:on|in|from) (?:spotify|netflix|prime video)\b", query, re.I):
         return None
+    if not (site or opened or search or trailer or first):
+        return None
+    latest = bool(_LATEST.search(query) and trailer and _WARNER.search(query))
     return Request(query, latest)
 
 
@@ -68,6 +98,35 @@ def candidate(title: str, href: str, latest: bool) -> str | None:
     if latest and (not re.search(r"\btrailer\b", title, re.I) or _SKIP.search(title)):
         return None
     return ids[0]
+
+
+def select_result(request: Request, rows: list[list[str]]) -> tuple[int, str, str] | None:
+    """Keep channel order. For a named trailer, rank matching verified uploads first."""
+    named = not request.latest_trailer and bool(re.search(r"\btrailer\b", request.query, re.I))
+    terms = re.sub(
+        r"\b(?:the|a|an|of|to|for|movie|film|official|latest|newest|new|trailer|video)\b",
+        " ",
+        request.query.casefold(),
+    )
+    words = re.findall(r"\w+", terms.replace("'", "").replace("’", ""))
+    best: tuple[int, str, str] | None = None
+    best_score = -1
+    for index, (title, href, info, verified) in enumerate(rows):
+        video = candidate(title, href, request.latest_trailer or named)
+        if not video or re.search(r"(?im)^(?:upcoming|premieres|scheduled for|live)\b", info):
+            continue
+        if not named:
+            return index, video, title
+        tokens = re.findall(r"\w+", title.casefold().replace("'", "").replace("’", ""))
+        if not words or not (all(word in tokens for word in words) or "".join(words) in tokens):
+            continue
+        score = 2 * int(verified == "yes") + int(
+            bool(re.search(r"\b(?:official|final)\b", title, re.I))
+        )
+        if score > best_score:
+            best_score = score
+            best = index, video, title
+    return best
 
 
 def _check(cancelled: Callable[[], bool]) -> None:
@@ -110,27 +169,31 @@ def _select(page: Page, request: Request, cancelled: Callable[[], bool]) -> tupl
                 continue
         cards = page.locator(selector)
         rows = cards.evaluate_all(
-            """links => links.map(a => [a.innerText.trim(), a.getAttribute('href'),
-            a.closest('ytd-rich-item-renderer,ytd-video-renderer')?.innerText || ''])"""
+            """links => links.map(a => {
+              const card = a.closest('ytd-rich-item-renderer,ytd-video-renderer');
+              return [a.innerText.trim(), a.getAttribute('href') || '', card?.innerText || '',
+                card?.querySelector('ytd-badge-supported-renderer [aria-label*=Verified]')
+                  ? 'yes' : 'no'];
+            })"""
         )
-        for index, (title, href, info) in enumerate(rows):
-            video = candidate(title, href or "", latest)
-            if not video or re.search(r"(?im)^(?:upcoming|premieres|scheduled for|live)\b", info):
-                continue
+        selection = select_result(request, rows)
+        if selection:
+            index, video, title = selection
             _check(cancelled)
             link = cards.nth(index)
-            if link.get_attribute("href") != href:
-                break
+            if link.get_attribute("href") != rows[index][1]:
+                page.wait_for_timeout(200)
+                continue
             _check(cancelled)
             link.click(timeout=4000)
             return video, str(title)
         if rows and len(rows) > scanned:
             scanned = len(rows)
-            if not latest or scanned >= 90:
+            if scanned >= (90 if latest else 30):
                 break
             cards.last.scroll_into_view_if_needed(timeout=2000)
         page.wait_for_timeout(250)
-    raise YouTubeError("No matching upload verified. Check YouTube access and the video list.")
+    raise YouTubeError("No matching video verified. Check the title or YouTube access.")
 
 
 _SAMPLE = """() => {
@@ -232,7 +295,9 @@ class YouTubePlayer:
             page.set_default_timeout(3500)
             _check(cancelled)
             report(
-                "Checking Warner Bros. uploads…" if request.latest_trailer else "Searching YouTube…"
+                "Checking Warner Bros. uploads…"
+                if request.latest_trailer
+                else "Searching YouTube for " + request.query[:120] + "…"
             )
             video, title = _select(page, request, cancelled)
             report("Checking playback of " + title[:150])

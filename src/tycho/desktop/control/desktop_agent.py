@@ -35,13 +35,24 @@ _AGENT_TRIGGER_RE = re.compile(
 )
 
 
+_INTRO = re.compile(
+    r"^(?:(?:(?:hey|okay|ok)[,\s]+)?(?:tycho|tyco|taiko|ty[ -]co|skydive|skydiver|chat)"
+    r"|(?:can|would|could|will) you(?: help me)?|i (?:want|need) you to"
+    r"|please|kindly|go ahead and|just)[\s,.:!?-]+",
+    re.I,
+)
+
+
 def normalize_request(text: str) -> str:
-    return re.sub(
-        r"^(?:(?:can|would|could) you[\s,]+)?(?:please[\s,]+)?",
-        "",
-        text.strip(),
-        flags=re.IGNORECASE,
-    )
+    """Share spoken and typed command framing without rewriting dictated content."""
+    text = text.strip()
+    while match := _INTRO.match(text):
+        text = text[match.end() :]
+    if re.match(
+        r"^(?:open|launch|start|focus|switch to|click|minimize|maximize|restore)\b", text, re.I
+    ) and not re.search(r"\b(?:write|type|dictate|file|folder|search|document)\b|://", text, re.I):
+        text = re.sub(r"[,\s]+(?:please|for me|right now)[.!?]*$", "", text, flags=re.I)
+    return text
 
 
 _SYSTEM_PROMPT = (

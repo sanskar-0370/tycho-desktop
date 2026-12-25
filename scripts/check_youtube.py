@@ -19,6 +19,8 @@ from tycho.desktop.launcher import find_chromium_browser
 from tycho.shared.config import TychoSettings
 
 GOAL = "Play the latest trailer uploaded by Warner Bros. on YouTube"
+if "--doomsday" in sys.argv:
+    GOAL = "Hey Tycho, could you play the Doomsday trailer on YouTube, please?"
 
 
 def main() -> None:
@@ -81,6 +83,9 @@ def main() -> None:
                     page.wait_for_timeout(150)
                 assert replies[-1]["status"] == "completed", replies[-1]
                 assert replies[-1]["text"].startswith("Playing on YouTube:")
+                if "--doomsday" in sys.argv:
+                    title = replies[-1]["text"].casefold()
+                    assert "doomsday" in title and "trailer" in title
 
                 def confirm() -> None:
                     video = player._page
@@ -95,6 +100,7 @@ def main() -> None:
                     print(video.url, f"{before:.2f}s -> {after:.2f}s", flush=True)
 
                 player._worker.submit(confirm).result(timeout=8)
+                page.close()
                 browser.close()
             review.assert_not_called()
             planner.assert_not_called()
