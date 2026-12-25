@@ -33,6 +33,7 @@ from tycho.desktop.control.vision_loop import (
     is_voice_abort,
 )
 from tycho.desktop.control.workflows import PRIVATE, SECRET, plan
+from tycho.desktop.control.youtube import youtube_request
 from tycho.desktop.hud.services import Emit, Payload, Review, model_status, sample
 from tycho.desktop.launcher import exit_hud_fullscreen, minimize_hud, show_hud
 from tycho.desktop.shortcuts import PREFS, Shortcuts, validate
@@ -271,7 +272,7 @@ def build_desktop_app(
             await _broadcast(_reply("reflex", "Cancelled.", "local", "stopped"))
         elif action in ("typing", "text") and not review.pending:
             if state["listening"]:
-                _stop()
+                _stop(pause_video=False)
             capsule.post({"type": "idle"})
             if action == "text" and value:
                 await _command(value, BrainTarget.AUTO, NodeSource.DESKTOP_HUD, _broadcast)
@@ -373,7 +374,7 @@ def build_desktop_app(
                 else:
                     await tts.speak(str(out["text"]))
 
-    def _stop() -> None:
+    def _stop(*, pause_video: bool = True) -> None:
         nonlocal generation
         generation += 1
         cancel_follow_up.set()
@@ -385,6 +386,8 @@ def build_desktop_app(
         review.cancel()
         vision_loop.abort()
         desktop_agent.abort()
+        if pause_video:
+            desktop_agent.youtube.pause()
 
     async def _local_stats() -> Payload:
         data = await asyncio.to_thread(get_local_telemetry, include_gpu=False)
@@ -430,6 +433,7 @@ def build_desktop_app(
                 if enable_wake_daemon:
                     wake_daemon.stop()
                 await asyncio.to_thread(capsule.close)
+                await asyncio.to_thread(desktop_agent.youtube.close)
                 for task in jobs:
                     task.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
@@ -475,7 +479,8 @@ def build_desktop_app(
             capsule.post(_reply("vision", "Reading your screen…", "local", "executing"))
 
     async def _start_task(goal: str, origin: NodeSource) -> Payload:
-        vision = is_desktop_control_trigger(goal) and not plan(goal)
+        media = youtube_request(goal)
+        vision = not media and is_desktop_control_trigger(goal) and not plan(goal)
         worker = vision_loop if vision else desktop_agent
         source = "vision" if vision else "agent"
         brain = "gemma4-control" if vision else "desktop-agent"
@@ -503,7 +508,7 @@ def build_desktop_app(
                 await _start_task(next_goal, next_origin)
             else:
                 await _event({"type": "state", "task": None, "queue": []})
-            if generation == task_turn:
+            if generation == task_turn and not (media and worker.outcome == "completed"):
                 await _respond(result, origin)
 
         def _step(text: str) -> None:
@@ -561,6 +566,8 @@ def build_desktop_app(
 
         if SECRET.search(request) or PRIVATE.search(request):
             return _reply("desktop", "Enter protected information yourself.", "local", "error")
+        if youtube_request(request):
+            return await _start_task(request, source)
         steps = plan(request)
         if state["privacy"] and any(s.kind in ("fill", "invoke", "tab", "dictate") for s in steps):
             return _reply("desktop", "Screen access is private.", "local", "error")
@@ -824,6 +831,18 @@ def build_desktop_app(
             "whisper_loaded": stt.is_model_loaded,
             "aborted": kill_switch.is_triggered(),
         }
+
+    @app.get("/skydive", response_class=HTMLResponse)
+    async def skydive() -> HTMLResponse:
+        return HTMLResponse(
+            _HUD_HTML_PATH.with_name("skydive.html").read_text(encoding="utf-8"),
+            headers={
+                "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; "
+                "base-uri 'none'; form-action 'none'",
+                "Cache-Control": "no-store",
+                "X-Frame-Options": "DENY",
+            },
+        )
 
     @app.get("/api/memory/search")
     async def api_memory_search(q: str = "", limit: int = 12) -> dict[str, Any]:

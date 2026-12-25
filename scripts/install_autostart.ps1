@@ -25,6 +25,15 @@ $desktop.WorkingDirectory = $repoRoot
 $desktop.Description = "Start Tycho or bring the Draconis window forward"
 $desktop.Save()
 
+$skydivePath = Join-Path ([Environment]::GetFolderPath('Desktop')) "Skydive.lnk"
+$skydive = $wsh.CreateShortcut($skydivePath)
+$skydive.TargetPath = $pythonw
+$skydive.Arguments = "-m tycho.desktop.skydive"
+$skydive.WorkingDirectory = $repoRoot
+$skydive.Description = "Open Skydive with the local Tycho desktop agent"
+$skydive.Save()
+
+Write-Host "Skydive launcher: $skydivePath"
 Write-Host "Desktop launcher: $desktopPath"
 Write-Host "Installed startup shortcut: $lnkPath" -ForegroundColor Green
 Start-Process -FilePath $pythonw -ArgumentList $shortcut.Arguments -WorkingDirectory $repoRoot -WindowStyle Hidden

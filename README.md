@@ -14,6 +14,8 @@ Say **“Hey Tycho, open GitHub”** or type it into the console. Tycho recogniz
 
 Start with one PC. **Opening known apps and sites requires no bot token, AI model or second computer.** Add Ollama for chat and planning, then add Core if you want Telegram and shared conversation history.
 
+**[Skydive and verified YouTube playback](docs/skydive.md)** · Open the Skydive shortcut or the [local command window](http://127.0.0.1:8766/skydive) while Tycho is running. Try “Play the latest Warner Bros. trailer on YouTube.”
+
 > [!IMPORTANT]
 > This is an alpha desktop automation tool. It runs with your Windows permissions. Start as a regular user, review requested actions and keep the machine attended during automation. The screenshots show a dry run. The normal launcher performs actions.
 

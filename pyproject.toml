@@ -22,6 +22,7 @@ server = [
     "fastmcp>=2.0.0",
 ]
 desktop = [
+    "playwright>=1.50,<2",
     "psutil>=5.9",
     "pillow>=10",
     "fastapi>=0.115.0",
@@ -57,7 +58,7 @@ dev = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-"tycho.desktop.hud" = ["index.html", "js/*.js", "styles/*.css"]
+"tycho.desktop.hud" = ["index.html", "skydive.html", "js/*.js", "styles/*.css"]
 
 [tool.ruff]
 line-length = 100

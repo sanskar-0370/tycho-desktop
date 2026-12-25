@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Skydive · Tycho</title>
+<link rel="stylesheet" href="/static/styles/skydive.css">
+<script src="/static/js/skydive.js" defer></script>
+<main>
+  <header>
+    <svg aria-hidden="true" width="32" height="26" viewBox="0 0 32 26">
+      <path d="M1 13Q16 -5 31 13Q16 31 1 13Z" stroke="currentColor" fill="none"/>
+      <path d="M16 4L20 13L16 22L12 13Z" fill="currentColor"/>
+    </svg>
+    <strong>SKYDIVE</strong> <span id="link">Connecting to Tycho</span>
+  </header>
+  <form id="command">
+    <label for="goal">What should I do?</label>
+    <div><input id="goal" autocomplete="off" placeholder="Type a command" maxlength="1000" required>
+    <button id="run" disabled>Run ↵</button></div>
+  </form>
+  <footer><button id="listen" disabled>Speak</button><button id="stop" disabled>Stop · Esc</button></footer>
+  <output id="status" aria-live="polite">Waiting for Tycho…</output>
+  <dialog id="review"><strong>Review action</strong><pre id="details"></pre>
+    <button id="deny" autofocus>Deny</button> <button id="allow">Allow once</button>
+  </dialog>
+</main>
+</html>

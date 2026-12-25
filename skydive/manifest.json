@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Skydive for Tycho",
+  "version": "1.0.0",
+  "description": "Open the local Tycho command window. Requires Tycho Desktop.",
+  "action": {"default_title": "Open Skydive"},
+  "background": {"service_worker": "launch.js"}
+}

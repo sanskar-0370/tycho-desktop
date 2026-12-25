@@ -13,6 +13,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 HUD_TITLE = "TYCHO · Draconis"
+SKYDIVE_TITLE = "Skydive · Tycho"
 HUD_URL = "http://127.0.0.1:8766"
 # Chromium's View > Full screen command (chrome/app/chrome_command_ids.h).
 _IDC_FULLSCREEN = 34030
@@ -60,6 +61,8 @@ def build_hud_launch_cmd(
     ]
     if fullscreen:
         cmd.append("--start-fullscreen")
+    elif url == HUD_URL + "/skydive":
+        cmd.append("--window-size=560,370")
     return cmd
 
 
@@ -203,9 +206,11 @@ def minimize_hud() -> None:
     """Reveal the user's desktop before a screenshot or a vision action."""
     import ctypes
 
-    hwnd = _window(HUD_TITLE)
-    if hwnd and sys.platform == "win32":
-        user32 = ctypes.windll.user32
-        if not user32.IsIconic(hwnd):
+    if sys.platform != "win32":
+        return
+    user32 = ctypes.windll.user32
+    for title in (SKYDIVE_TITLE, HUD_TITLE):
+        hwnd = _window(title)
+        if hwnd and not user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 6)
             time.sleep(0.25)

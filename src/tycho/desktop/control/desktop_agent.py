@@ -20,6 +20,7 @@ from tycho.desktop.control.reflexes import KillSwitch
 from tycho.desktop.control.spotify import PlaybackError, play_spotify, playback_query
 from tycho.desktop.control.terminal import read_text_file, run_powershell, write_text_file
 from tycho.desktop.control.workflows import PRIVATE, SECRET, perform, plan, routine_step
+from tycho.desktop.control.youtube import YouTubeError, YouTubePlayer, youtube_request
 from tycho.shared.config import TychoSettings
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,12 @@ _SYSTEM_PROMPT = (
 
 def is_agent_task(text: str) -> bool:
     request = normalize_request(text)
-    return bool(_AGENT_TRIGGER_RE.match(request) or playback_query(request) or plan(request))
+    return bool(
+        _AGENT_TRIGGER_RE.match(request)
+        or youtube_request(request)
+        or playback_query(request)
+        or plan(request)
+    )
 
 
 def parse_agent_step(raw: str) -> dict[str, Any]:
@@ -106,6 +112,7 @@ class DesktopAgent:
         self._max_steps = max_steps
         self._llm_fn = llm_fn or self._query_ollama
         self._approve = approve
+        self.youtube = YouTubePlayer()
         self.outcome = "idle"
         self._abort_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -250,7 +257,21 @@ class DesktopAgent:
                 return "Stopped."
             if SECRET.search(goal) or PRIVATE.search(goal):
                 return "Keep secrets and protected files out of commands."
-            playback = playback_query(normalize_request(goal))
+            request = normalize_request(goal)
+            video = youtube_request(request)
+            if video:
+                try:
+                    result = self.youtube.play(
+                        video,
+                        execute=execute,
+                        cancelled=self.should_abort,
+                        report=lambda text: self._record(text, on_step),
+                    )
+                except YouTubeError as exc:
+                    return str(exc)
+                self.outcome = "completed"
+                return result
+            playback = playback_query(request)
             if playback:
                 try:
                     message = play_spotify(playback, execute=execute, cancelled=self.should_abort)
