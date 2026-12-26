@@ -32,7 +32,7 @@ from tycho.desktop.control.vision_loop import (
     is_desktop_control_trigger,
     is_voice_abort,
 )
-from tycho.desktop.control.workflows import PRIVATE, SECRET, plan
+from tycho.desktop.control.workflows import PRIVATE, SECRET, plan, uses_screen
 from tycho.desktop.control.youtube import youtube_request
 from tycho.desktop.hud.services import Emit, Payload, Review, model_status, sample
 from tycho.desktop.launcher import exit_hud_fullscreen, minimize_hud, show_hud
@@ -183,6 +183,7 @@ def build_desktop_app(
     loop: asyncio.AbstractEventLoop | None = None
     clients = asyncio.Event()
     screen_lock = asyncio.Lock()
+    launch_lock = asyncio.Lock()
     disconnected = asyncio.Event()
     samples: Payload = {}
     active_sockets: set[WebSocket] = set()
@@ -434,6 +435,7 @@ def build_desktop_app(
                     wake_daemon.stop()
                 await asyncio.to_thread(capsule.close)
                 await asyncio.to_thread(desktop_agent.youtube.close)
+                await asyncio.to_thread(desktop_agent.browser.close)
                 for task in jobs:
                     task.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
@@ -479,6 +481,13 @@ def build_desktop_app(
             capsule.post(_reply("vision", "Reading your screen…", "local", "executing"))
 
     async def _start_task(goal: str, origin: NodeSource) -> Payload:
+        turn = generation
+        async with launch_lock:
+            if generation != turn:
+                return _reply("agent", "Cancelled.", "desktop-agent", "stopped")
+            return await _launch_task(goal, origin)
+
+    async def _launch_task(goal: str, origin: NodeSource) -> Payload:
         media = youtube_request(goal)
         vision = not media and is_desktop_control_trigger(goal) and not plan(goal)
         worker = vision_loop if vision else desktop_agent
@@ -569,7 +578,7 @@ def build_desktop_app(
         if youtube_request(request):
             return await _start_task(request, source)
         steps = plan(request)
-        if state["privacy"] and any(s.kind in ("fill", "invoke", "tab", "dictate") for s in steps):
+        if state["privacy"] and uses_screen(steps):
             return _reply("desktop", "Screen access is private.", "local", "error")
         if is_desktop_control_trigger(request) or is_screen_vision_trigger(request):
             if state["privacy"]:

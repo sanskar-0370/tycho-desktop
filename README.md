@@ -91,6 +91,25 @@ The HUD is served at `http://127.0.0.1:8766`. A missing Core is normal on a sing
 
 After a spoken result, start another command within **five seconds**. Silence or **“That's all”** returns to standby. Press **Esc** or say **“stop”** or **“abort”** to interrupt automation. An action already sent to an app may finish.
 
+### Live Windows and browser control
+
+Use **Ctrl + Shift + Space** for Draconis or **Ctrl + Space** for the capsule. Both send commands to the same desktop agent. With `TYCHO_HANDS_FREE=true` in your local `.env`, routine controls run directly. Restart Tycho after changing this setting.
+
+1. Try **Open Clock**. Windows looks for an executable on PATH, Registry App Paths, packaged apps in AppsFolder and Start Menu shortcuts. Tycho waits for a matching visible window. If several apps match, use the full name.
+2. Try **Open https://example.org then verify text Example Domain**. Watch the browser and the step counter. Use **In browser, scroll down** on a longer page to continue in that session. Multi-step web commands use a visible, isolated Chrome or Edge window. It has separate cookies and closes when Tycho exits. Simple shortcuts like **Open GitHub** still use your default browser.
+3. For an existing Windows app, try **Focus Calculator then click the Seven button** with Calculator already open in English. Match the accessible name in the app. If Windows blocks focus or the result cannot be verified, check the app before repeating the command.
+
+Use **then** to chain up to eight supported steps. A click checks for an observable change. Add **then verify text** and the expected words when the exact outcome matters. App layouts, disabled controls, sign-in pages and permissions can prevent completion. Sensitive actions and explicit shell operations still use review. **Esc** stops further steps.
+
+To check the controller without an account or external website, run the following from the project folder on an unlocked Windows desktop with Chrome or Edge installed. Let the test control focus while it runs.
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python scripts/check_live.py
+```
+
+The test opens a temporary Draconis session, enters **Pune** in a local form, clicks **Preview** and verifies **Selected Pune**. It then focuses a disposable Windows app, clicks its button and checks the new title. It fails if Tycho requests review, calls PowerShell, or hands the task to Ollama or Core. The test closes its windows on exit.
+
 ### Reopen and control Tycho
 
 - **Ctrl + Space** opens Tycho Command. **Ctrl + Shift + Space** restores the full HUD. Closing the HUD leaves the background process running.

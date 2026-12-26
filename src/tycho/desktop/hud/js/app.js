@@ -53,7 +53,7 @@ function refresh(){
   if(state.greeting&&["wake","speaking"].includes(phase))hint=state.greeting;
   if(listening&&state.follow_up)hint="Another command? No wake word needed.";
   if(exiting){title="Powered down";hint="With automatic startup, use your command shortcut to restart."}
-  if(phase==="executing")hint=state.task.goal.slice(0,60);
+  if(phase==="executing")hint=(state.progress || state.task.goal).slice(0,76);
   if(state.bindings)hint=hint.replace("Ctrl + Space",state.bindings[0]);
   $("status").textContent=title;$("hint").textContent=hint;
   if($("genesis").hidden||document.body.classList.contains("assemble"))eye.state(phase);
@@ -209,6 +209,7 @@ function receive(data){
   if("mic_active" in data)$("speak-btn").classList.toggle("mic-active",data.mic_active);
   if("capture" in data)$("vision-btn").classList.toggle("mic-active",data.capture);
   if(data.type==="state"){
+    if("task" in data)state.progress="";
     Object.assign(state,data);
     if("can_exit" in data)$("exit").hidden=!data.can_exit;
     if("listening" in data)listening=data.listening;
@@ -255,6 +256,7 @@ function receive(data){
     processing=true;recognizing=false;log("Voice input",data.text);refresh();
   }else if(data.type==="review")showReview(data.pending);
   else if(data.type==="reply"||data.type==="error"){
+    if(data.status==="executing" && data.text!=="On it.")state.progress=data.text;
     processing=recognizing=false;
     const error=data.type==="error"||data.status==="error"||data.brain_used==="offline";
     const name=({agent:"Desktop agent",vision:"Vision",voice:"Voice",reflex:"Local control",core:"Tycho"})[data.source]||"Desktop";

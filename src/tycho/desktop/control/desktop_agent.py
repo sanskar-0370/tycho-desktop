@@ -16,17 +16,26 @@ from tycho.desktop.control.browser import (
     launch_app,
     open_browser_tabs,
 )
+from tycho.desktop.control.live_browser import LiveBrowser
 from tycho.desktop.control.reflexes import KillSwitch
 from tycho.desktop.control.spotify import PlaybackError, play_spotify, playback_query
 from tycho.desktop.control.terminal import read_text_file, run_powershell, write_text_file
-from tycho.desktop.control.workflows import PRIVATE, SECRET, perform, plan, routine_step
+from tycho.desktop.control.workflows import (
+    PRIVATE,
+    SECRET,
+    NativeTarget,
+    perform,
+    plan,
+    routine_step,
+)
 from tycho.desktop.control.youtube import YouTubeError, YouTubePlayer, youtube_request
 from tycho.shared.config import TychoSettings
 
 logger = logging.getLogger(__name__)
 
 _AGENT_TRIGGER_RE = re.compile(
-    r"^(?:agent|task|run|execute|terminal|open|launch|start|go\s+to|browse|check\s+git|"
+    r"^(?:agent|task|run|execute|terminal|open|launch|start|go\s+to|browse|visit|"
+    r"navigate to|check\s+git|"
     r"(?:create|write|read|edit|move|copy|rename|find|list|organize|sort|save|show|search)\s+"
     r".*\b(?:files?|folders?|directories|desktop|downloads|documents|pictures|"
     r"notes?|spreadsheets?|scripts?|browser|tabs?|windows?|drive|computer|pc)|"
@@ -124,6 +133,7 @@ class DesktopAgent:
         self._llm_fn = llm_fn or self._query_ollama
         self._approve = approve
         self.youtube = YouTubePlayer()
+        self.browser = LiveBrowser()
         self.outcome = "idle"
         self._abort_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -176,9 +186,9 @@ class DesktopAgent:
         for alias in targets:
             if alias not in APP_ALIASES or self.should_abort():
                 continue
-            res = launch_app(alias, execute=execute)
+            res = launch_app(alias, execute=execute, stop=self.should_abort)
             if not res.get("ok"):
-                raise RuntimeError(res.get("error", "Launch failed"))
+                raise ValueError(res.get("error", "Launch failed"))
             results.append(f"Launched {alias}." if execute else f"Preview: launch {alias}.")
         return " ".join(results)
 
@@ -229,7 +239,7 @@ class DesktopAgent:
             app_args = (
                 [str(a) for a in args.get("args", [])] if isinstance(args.get("args"), list) else []
             )
-            return launch_app(app, app_args, execute=execute)
+            return launch_app(app, app_args, execute=execute, stop=self.should_abort)
         if tool == "focus_window":
             return (
                 focus_window(str(args.get("title", "")))
@@ -290,56 +300,93 @@ class DesktopAgent:
                     return str(exc)
                 self.outcome = "completed"
                 return message
-            if self._llm_fn == self._query_ollama:
-                fast = self._try_fast_path(goal, execute=execute)
-                if fast is not None:
-                    self.outcome = "completed"
-                    return fast
+            fast = self._try_fast_path(goal, execute=execute)
+            if fast is not None:
+                self.outcome = "completed"
+                return fast
 
-                sequence = plan(normalize_request(goal))
-                if sequence:
-                    result = ""
-                    completed = []
-                    for step in sequence:
-                        label = step.kind.replace("_", " ").capitalize()
+            sequence = plan(request)
+            if sequence:
+                result = ""
+                completed = []
+                target = NativeTarget()
+                for index, step in enumerate(sequence, 1):
+                    label = step.kind.replace("_", " ").capitalize()
+                    if self.should_abort():
+                        return "Stopped."
+                    progress = f"{index}/{len(sequence)}"
+                    self._record(f"{progress} · {label}…", on_step)
+                    if not execute:
+                        result += "Preview: " + label + ". "
+                        continue
+                    if step.kind not in {
+                        "find",
+                        "yesterday",
+                        "switch to",
+                        "focus",
+                        "tab",
+                        "launch",
+                        "minimize",
+                        "maximize",
+                        "restore",
+                        "arrange",
+                    } and not (self._settings.tycho_hands_free and routine_step(step)):
+                        args = {"target": step.subject, "value": step.value}
+                        if not self._approve or not self._approve(step.kind, args):
+                            self.outcome = "stopped"
+                            return "Action declined or approval expired."
+                    if self.should_abort():
+                        return "Stopped."
+                    try:
+                        if step.kind in {
+                            "website",
+                            "search",
+                            "youtube",
+                        } or step.kind.startswith("web_"):
+                            result = self.browser.execute(step, self.should_abort)
+                        else:
+                            if step.kind in {
+                                "switch to",
+                                "focus",
+                                "close",
+                                "minimize",
+                                "arrange",
+                            }:
+                                target.hwnd = 0
+                            result = perform(step, self.should_abort, target)
                         if self.should_abort():
                             return "Stopped."
-                        self._record(label + "…", on_step)
-                        if not execute:
-                            result += "Preview: " + label + ". "
-                            continue
-                        if step.kind not in {
-                            "find",
-                            "yesterday",
-                            "switch to",
-                            "focus",
-                            "tab",
-                            "launch",
-                            "minimize",
-                            "maximize",
-                            "restore",
-                            "arrange",
-                        } and not (self._settings.tycho_hands_free and routine_step(step)):
-                            args = {"target": step.subject, "value": step.value}
-                            if not self._approve or not self._approve(step.kind, args):
-                                self.outcome = "stopped"
-                                return "Action declined or approval expired."
-                        if self.should_abort():
-                            return "Stopped."
-                        try:
-                            result = perform(step, self.should_abort)
-                            completed.append(result)
-                        except ValueError as exc:
-                            return str(exc)
-                        except FileExistsError:
-                            return "Destination already exists. No overwrite."
-                        except Exception:
-                            return "Could not verify this step. Check the file or active window."
-                    self.outcome = "completed"
-                    return " ".join(completed) if execute else result
+                        self._record(f"{progress} · {result}", on_step)
+                        completed.append(result)
+                    except ValueError as exc:
+                        return str(exc)
+                    except FileExistsError:
+                        return "Destination already exists. No overwrite."
+                    except Exception:
+                        return "Could not verify this step. Check the file or active window."
+                self.outcome = "completed"
+                return " ".join(completed) if execute else result
 
+            gui_only = bool(
+                re.search(
+                    r"\b(?:open|launch|start|browse|browser|click|type|fill|navigate|website|"
+                    r"search|window|desktop|scroll|switch to|focus|visit)\b",
+                    request,
+                    re.I,
+                )
+            ) and not re.match(
+                r"^(?:(?:agent|task)[,: ]+)?(?:(?:run|execute) )?"
+                r"(?:powershell|terminal|shell command)\b",
+                request,
+                re.I,
+            )
+            instructions = _SYSTEM_PROMPT
+            if gui_only:
+                instructions += (
+                    " This is a GUI task. Use only launch_app, open_tabs or focus_window."
+                )
             messages: list[dict[str, str]] = [
-                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "system", "content": instructions},
                 {"role": "user", "content": f"Goal: {goal}"},
             ]
             final_summary = "Reached maximum agent steps."
@@ -370,6 +417,11 @@ class DesktopAgent:
                 parsed = parse_agent_step(raw)
                 tool = parsed["tool"]
                 args = parsed["args"]
+                if gui_only and (
+                    tool not in {"launch_app", "open_tabs", "focus_window", "done"}
+                    or (tool == "launch_app" and args.get("args"))
+                ):
+                    return "No verified GUI plan. Try naming the app, page and control in order."
                 if tool == "done":
                     if parsed.get("thought") in {"invalid", "fallback"} or not tool_ok:
                         return "Could not complete the requested action."
@@ -379,7 +431,8 @@ class DesktopAgent:
                         used_tools
                         and set(used_tools) <= {"launch_app", "focus_window", "open_tabs"}
                         and re.search(
-                            r"\b(?:and|then)\s+(?:play|send|write|save|create|search|edit|run)\b",
+                            r"\b(?:and|then)\s+(?:play|send|write|save|create|search|edit|"
+                            r"run|click|type|fill|verify|select|scroll|press)\b",
                             goal,
                             re.I,
                         )
@@ -461,6 +514,8 @@ class DesktopAgent:
         def _worker() -> None:
             try:
                 summary = _run()
+            except ValueError as exc:
+                summary = str(exc)
             except Exception:
                 summary = "Desktop action failed. Check the application or model."
             if self.should_abort():

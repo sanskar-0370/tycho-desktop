@@ -4,10 +4,11 @@ import shutil
 import subprocess
 import sys
 import webbrowser
-from importlib import import_module
+from collections.abc import Callable
 from typing import Any
 
-from tycho.desktop.launcher import HUD_URL, bring_hud_to_foreground, find_chromium_browser, show_hud
+from tycho.desktop.control import apps
+from tycho.desktop.launcher import HUD_URL, bring_hud_to_foreground, show_hud
 
 URL_SHORTCUTS: dict[str, str] = {
     "github": "https://github.com",
@@ -24,6 +25,8 @@ URL_SHORTCUTS: dict[str, str] = {
 }
 
 APP_ALIASES: dict[str, list[str]] = {
+    "microsoft edge": ["msedge"],
+    "google chrome": ["chrome"],
     "vscode": ["code"],
     "vs code": ["code"],
     "code": ["code"],
@@ -77,6 +80,7 @@ def launch_app(
     args: list[str] | None = None,
     *,
     execute: bool = True,
+    stop: Callable[[], bool] = lambda: False,
 ) -> dict[str, Any]:
     key = app_name.strip().lower()
     cmd = list(APP_ALIASES.get(key, [app_name.strip()]))
@@ -85,27 +89,12 @@ def launch_app(
     if not execute:
         return {"ok": True, "cmd": cmd, "dry_run": True}
 
+    if sys.platform == "win32":
+        try:
+            return apps.launch(key, cmd[0], cmd[1:], stop)
+        except (ValueError, OSError) as exc:
+            return {"ok": False, "cmd": cmd, "error": str(exc)}
     exe = shutil.which(cmd[0]) or cmd[0]
-    if key in {"chrome", "edge"}:
-        browser = find_chromium_browser()
-        if browser and browser.stem.lower() == cmd[0]:
-            exe = str(browser)
-    if (
-        sys.platform == "win32"
-        and not shutil.which(exe)
-        and key in {"chrome", "edge", "spotify", "vscode", "vs code", "visual studio code"}
-    ):
-        reg = import_module("winreg")
-        for hive in (reg.HKEY_CURRENT_USER, reg.HKEY_LOCAL_MACHINE):
-            try:
-                subkey = (
-                    "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + cmd[0] + ".exe"
-                )
-                with reg.OpenKey(hive, subkey) as app:
-                    exe = str(reg.QueryValue(app, None)).strip('"')
-                break
-            except OSError:
-                continue
     try:
         subprocess.Popen([exe, *cmd[1:]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {"ok": True, "cmd": [exe, *cmd[1:]]}

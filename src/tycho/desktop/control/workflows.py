@@ -7,13 +7,13 @@ import re
 import shutil
 import sys
 import time
-import webbrowser
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from importlib import import_module
+from itertools import islice
 from pathlib import Path
-from urllib.parse import quote_plus
+from typing import Any
 
 from tycho.desktop.control.browser import APP_ALIASES, URL_SHORTCUTS, launch_app
 
@@ -49,7 +49,7 @@ def routine_control(label: str) -> bool:
 
 def routine_step(step: Step) -> bool:
     """Only direct, parsed instructions can use these shortcuts."""
-    if step.kind in {"invoke", "fill"}:
+    if step.kind in {"invoke", "fill", "web_invoke", "web_fill", "installed"}:
         return routine_control(step.subject)
     if step.kind in {"create file", "create folder"}:
         # A simple name under the user's home, never an arbitrary path.
@@ -64,8 +64,11 @@ def routine_step(step: Step) -> bool:
         "search",
         "youtube",
         "project",
-        "installed",
         "website",
+        "web_scroll",
+        "web_verify",
+        "native_verify",
+        "web_history",
         "dictate",
         "open file",
         "open document",
@@ -74,18 +77,79 @@ def routine_step(step: Step) -> bool:
 
 def plan(request: str) -> list[Step]:
     """Only split a chain if all clauses resolve before the first action."""
-    clauses = re.split(r"\s+(?:and )?then\s+", request, flags=re.I)
-    if len(clauses) == 1 or request.lower().startswith(("dictate ", "open notepad and ")):
+    request = re.sub(r"^(?:task|automate|agent)[,: ]+", "", request.strip(), flags=re.I)
+    if request.lower().startswith(("dictate ", "open notepad and write", "open notepad and type")):
         return _single(request)
+    request = re.sub(
+        r"^open (chrome|edge),? (?:and then|and|then) (?:go to|visit|open|navigate to) ",
+        r"open in \1 ",
+        request,
+        flags=re.I,
+    )
+    request = re.sub(
+        r"^open (chrome|edge),? (?:and )?then search ", r"open \1 and search ", request, flags=re.I
+    )
+    clauses = re.split(
+        r",?\s+(?:and )?then\s+|,?\s+and\s+(?=(?:click|fill|verify|scroll|press)\b)",
+        request,
+        flags=re.I,
+    )
     if len(clauses) > 8:
         return []
     steps: list[Step] = []
+    web = False
     for clause in clauses:
+        if m := re.match(r"^(?:in (?:the )?browser|browser)[,: ]+(.+)", clause, re.I):
+            web, clause = True, m[1]
         actions = _single(clause)
+        if preferred := re.fullmatch(r"open in (chrome|edge) (.+)", clause, re.I):
+            shortcut = preferred[2].casefold().rstrip(" .!?")
+            if shortcut in URL_SHORTCUTS:
+                actions = [Step("website", URL_SHORTCUTS[shortcut], preferred[1].lower())]
+        if m := re.fullmatch(r"(?:open|launch|start|go to|browse) (.+)", clause, re.I):
+            key = m[1].casefold().rstrip(" .!?")
+            if key in URL_SHORTCUTS and (web or len(clauses) > 1):
+                actions = [Step("website", URL_SHORTCUTS[key])]
+            elif key in APP_ALIASES and len(clauses) > 1:
+                actions = [Step("launch", key)]
+        if web:
+            actions = _web_step(clause, actions)
+        elif steps and (label := re.fullmatch(r"verify (?:text )?(.+)", clause, re.I)):
+            actions = [Step("native_verify", label[1])]
         if not actions or len(steps) + len(actions) > 8:
             return []
+        web = actions[-1].kind in {"website", "search", "youtube"} or actions[-1].kind.startswith(
+            "web_"
+        )
         steps.extend(actions)
     return steps
+
+
+def _web_step(clause: str, actions: list[Step]) -> list[Step]:
+    text = clause.strip().rstrip("!?")
+    if len(actions) == 1 and actions[0].kind in {"invoke", "fill"}:
+        action = actions[0]
+        return [Step("web_" + action.kind, action.subject, action.value)]
+    if m := re.fullmatch(r"click (?:the )?(.+)", text, re.I):
+        return [Step("web_invoke", m[1], "control")]
+    if m := re.fullmatch(r"(?:verify|wait for|check for) (?:text )?(.+)", text, re.I):
+        return [Step("web_verify", m[1])]
+    if m := re.fullmatch(r"scroll (up|down)", text, re.I):
+        return [Step("web_scroll", m[1].lower())]
+    if m := re.fullmatch(r"(?:go )?(back|forward|reload|refresh)", text, re.I):
+        return [Step("web_history", m[1].lower())]
+    if m := re.fullmatch(r"type (.+?) (?:in|into) (?:the )?(.+?)(?: field)?", text, re.I):
+        return [Step("web_fill", m[2], m[1])]
+    return actions
+
+
+def uses_screen(steps: list[Step]) -> bool:
+    return any(
+        s.kind
+        in {"invoke", "fill", "dictate", "tab", "native_verify", "website", "search", "youtube"}
+        or s.kind.startswith("web_")
+        for s in steps
+    )
 
 
 def _single(request: str) -> list[Step]:
@@ -123,9 +187,18 @@ def _single(request: str) -> list[Step]:
     if m := match(r"(move|copy|rename) (?:file )?(.+?) to (.+)"):
         return [Step(m[1].lower(), m[2], m[3])]
     if m := match(r"(?:open notepad and (?:write(?: down)?|type)|write in notepad|dictate) (.+)"):
+        # A file creation request is not a literal sentence to dictate.
+        if re.match(r"open notepad and write (?:a |the )?(?:new )?file\b", text, re.I):
+            return []
         return [Step("launch", "notepad"), Step("dictate", "Notepad", m[1])]
-    if m := match(r"open (https?://[^ ]+)"):
-        return [Step("website", m[1])]
+    if (
+        m := match(
+            r"(?:open|visit|navigate to|go to|browse) (?:in (chrome|edge) )?"
+            r"(https?://[^\s]+|(?:[\w-]+\.)+[a-z]{2,}(?:/[^\s]*)?)"
+        )
+    ) and not m[2].lower().endswith(".exe"):
+        url = m[2] if "://" in m[2] else "https://" + m[2]
+        return [Step("website", url, (m[1] or "").lower())]
     if m := match(r"(?:fill|set) (?:the )?(.+?)(?: field)? (?:with|to) (.+)"):
         return [Step("fill", m[1], m[2])]
     if m := match(r"(?:click|invoke) (?:the )?(.+?) (button|menu item|link|icon)"):
@@ -133,7 +206,7 @@ def _single(request: str) -> list[Step]:
     if m := match(r"click (?:the )?(play|pause|next|previous|back|forward|search|refresh)"):
         return [Step("invoke", m[1], "button")]
     if (
-        (m := match(r"(?:open|launch|start) (?:installed (?:app )?)?([\w -]+)"))
+        (m := match(r"(?:open|launch|start) (?:installed (?:app )?)?([\w .()+&'-]+)"))
         and not re.search(r"\b(and|then)\b", m[1], re.I)
         and m[1].lower() not in APP_ALIASES
         and m[1].lower() not in URL_SHORTCUTS
@@ -278,7 +351,12 @@ def window(name: str) -> int:
     return int(candidates[0])
 
 
-def windows(step: Step, stop: Callable[[], bool]) -> str:
+@dataclass
+class NativeTarget:
+    hwnd: int = 0
+
+
+def windows(step: Step, stop: Callable[[], bool], session: NativeTarget | None = None) -> str:
     if sys.platform != "win32":
         raise RuntimeError("Windows is required.")
     gui = import_module("win32gui")
@@ -305,8 +383,15 @@ def windows(step: Step, stop: Callable[[], bool]) -> str:
         gui.PostMessage(h, 0x10, 0, 0)
     else:
         gui.ShowWindow(h, {"minimize": 6, "maximize": 3}.get(step.kind, 9))
-        if step.kind in {"switch to", "focus"}:
-            gui.SetForegroundWindow(h)
+        if step.kind in {"switch to", "focus"} and gui.GetForegroundWindow() != h:
+            try:
+                gui.SetForegroundWindow(h)
+            except gui.error:
+                # Windows may refuse foreground activation from a background thread.
+                ui = import_module("uiautomation")
+                with ui.UIAutomationInitializerInThread():
+                    if not stop():
+                        ui.ControlFromHandle(h).SetFocus()
     for _ in range(10):
         if stop():
             return "Stopped."
@@ -315,6 +400,8 @@ def windows(step: Step, stop: Callable[[], bool]) -> str:
                 return "Window closed."
         elif step.kind in ("switch to", "focus"):
             if gui.GetForegroundWindow() == h:
+                if session is not None:
+                    session.hwnd = h
                 return "Switched windows."
         elif (
             gui.GetWindowPlacement(h)[1] == {"minimize": 2, "maximize": 3, "restore": 1}[step.kind]
@@ -324,7 +411,22 @@ def windows(step: Step, stop: Callable[[], bool]) -> str:
     raise ValueError("Window state unconfirmed. Check the application.")
 
 
-def accessible(step: Step, stop: Callable[[], bool]) -> str:
+def _labels(ui: Any, root: Any, stop: Callable[[], bool]) -> tuple[str, ...]:
+    """A bounded local observation, never sent to the planner or written to logs."""
+    labels = [str(root.Name)]
+    for item, _ in islice(ui.WalkControl(root, maxDepth=5), 80):
+        if stop():
+            break
+        if not item.IsOffscreen and item.ControlTypeName in {
+            "TextControl",
+            "ButtonControl",
+            "MenuItemControl",
+        }:
+            labels.append(str(item.Name))
+    return tuple(labels)
+
+
+def accessible(step: Step, stop: Callable[[], bool], expected_window: int = 0) -> str:
     if sys.platform != "win32":
         raise RuntimeError("Windows is required.")
     ui = import_module("uiautomation")
@@ -348,6 +450,19 @@ def accessible(step: Step, stop: Callable[[], bool]) -> str:
                 raise ValueError("No unique Notepad editor available.")
         else:
             root = ui.GetForegroundControl()
+            if expected_window and expected_window != root.NativeWindowHandle:
+                raise ValueError("The launched window lost focus. Stopped before input.")
+            if step.kind == "native_verify":
+                for _ in range(12):
+                    if stop():
+                        return "Stopped."
+                    if any(
+                        step.subject.casefold() in text.casefold()
+                        for text in _labels(ui, root, stop)
+                    ):
+                        return "Verified visible text."
+                    time.sleep(0.1)
+                raise ValueError("Expected text did not appear in the active window.")
             if step.kind == "tab":
                 if root.ClassName not in ("Chrome_WidgetWin_1", "MozillaWindowClass"):
                     raise ValueError("Focus a browser.")
@@ -375,21 +490,42 @@ def accessible(step: Step, stop: Callable[[], bool]) -> str:
                 expected = step.subject.casefold()
 
                 def matches(item: object, depth: int) -> bool:
-                    return str(getattr(item, "Name", "")).casefold() == expected
+                    return str(getattr(item, "Name", "")).casefold() == expected and not getattr(
+                        item, "IsOffscreen", True
+                    )
 
                 control = getattr(root, role[step.value] + "Control")(Compare=matches)
                 if not control.Exists(1) or not control.IsEnabled or control.IsOffscreen:
                     raise ValueError("No visible match.")
+                duplicate = getattr(root, role[step.value] + "Control")(
+                    Compare=matches, foundIndex=2
+                )
+                if duplicate.Exists(0):
+                    raise ValueError("Multiple controls match. Choose a more specific target.")
                 invoke = control.GetInvokePattern()
+                before = _labels(ui, root, stop)
+                hwnd = root.NativeWindowHandle
                 if stop():
                     return "Stopped."
-                if ui.GetForegroundControl().NativeWindowHandle != root.NativeWindowHandle:
+                if ui.GetForegroundControl().NativeWindowHandle != hwnd:
                     raise ValueError("Window changed before click.")
                 invoke.Invoke()
-                return "Control invoked. Check the result in the app."
+                for _ in range(10):
+                    if stop():
+                        return "Stopped."
+                    time.sleep(0.08)
+                    if ui.GetForegroundControl().NativeWindowHandle != hwnd:
+                        return "Verified window change after click."
+                    if _labels(ui, root, stop) != before:
+                        return "Verified control change after click."
+                raise ValueError("Clicked once. No visible change was confirmed.")
             edit = root.EditControl(Name=step.subject)
             if not edit.Exists(1):
                 raise ValueError("No matching field.")
+            if root.EditControl(Name=step.subject, foundIndex=2).Exists(0):
+                raise ValueError("Multiple matching fields. Choose a more specific target.")
+        if expected_window and root.NativeWindowHandle != expected_window:
+            raise ValueError("Editor does not belong to the launched window.")
         if edit.IsPassword or edit.IsOffscreen or not edit.IsEnabled:
             raise ValueError("Unavailable or protected field.")
         pattern = edit.GetValuePattern()
@@ -397,55 +533,26 @@ def accessible(step: Step, stop: Callable[[], bool]) -> str:
             return "Stopped."
         if step.kind == "dictate" and pattern.Value:
             raise ValueError("Choose an empty Notepad document.")
+        if ui.GetForegroundControl().NativeWindowHandle != root.NativeWindowHandle:
+            raise ValueError("Window changed before text input.")
         pattern.SetValue(step.value)
         if pattern.Value.rstrip("\r\n") != step.value:
             raise ValueError("Text verification failed.")
         return "Text entered and verified."
 
 
-def perform(step: Step, stop: Callable[[], bool]) -> str:
+def perform(step: Step, stop: Callable[[], bool], target: NativeTarget | None = None) -> str:
     if stop():
         return "Stopped."
-    if step.kind == "website":
-        if not webbrowser.open_new_tab(step.subject):
-            raise ValueError("Browser declined URL.")
-        return "Browser accepted the URL."
-    if step.kind in ("search", "youtube"):
-        base = (
-            "https://www.youtube.com/results?search_query="
-            if step.kind == "youtube"
-            else "https://www.google.com/search?q="
-        )
-        url = base + quote_plus(step.value)
-        if step.subject == "browser":
-            ok = webbrowser.open_new_tab(url)
-        else:
-            ok = bool(launch_app(step.subject, [url]).get("ok"))
-        if not ok:
-            raise ValueError("Browser launch failed.")
-        return "Search sent to browser."
     if step.kind in ("installed", "launch", "project"):
-        if step.kind == "installed" and sys.platform == "win32":
-            paths = [
-                Path(os.environ[key]) / "Microsoft/Windows/Start Menu/Programs"
-                for key in ("APPDATA", "PROGRAMDATA")
-                if key in os.environ
-            ]
-            hits = [
-                p
-                for root in paths
-                for p in root.rglob("*.lnk")
-                if p.stem.casefold() == step.subject.casefold()
-            ]
-            if len(hits) == 1 and not stop():
-                os.startfile(hits[0])
-                return "Windows accepted the Start menu shortcut."
-            raise ValueError("No unique installed app shortcut.")
-        if not launch_app(step.subject, [step.value] if step.value else []).get("ok"):
-            raise ValueError("App launch failed.")
-        return "Launch requested."
+        result = launch_app(step.subject, [step.value] if step.value else [], stop=stop)
+        if not result["ok"]:
+            raise ValueError(result["error"])
+        if target is not None:
+            target.hwnd = int(result.get("window", 0))
+        return f"Verified {step.subject} window." if result.get("window") else "Launch requested."
     if step.kind in {"focus", "switch to", "close", "minimize", "maximize", "restore", "arrange"}:
-        return windows(step, stop)
-    if step.kind in {"fill", "invoke", "dictate", "tab"}:
-        return accessible(step, stop)
+        return windows(step, stop, target)
+    if step.kind in {"fill", "invoke", "dictate", "tab", "native_verify"}:
+        return accessible(step, stop, target.hwnd if target else 0)
     return files(step, stop, Path.home())

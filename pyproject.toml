@@ -22,7 +22,7 @@ server = [
     "fastmcp>=2.0.0",
 ]
 desktop = [
-    "playwright>=1.50,<2",
+    "playwright>=1.51,<2",
     "psutil>=5.9",
     "pillow>=10",
     "fastapi>=0.115.0",
