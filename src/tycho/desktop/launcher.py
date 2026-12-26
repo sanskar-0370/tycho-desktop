@@ -202,15 +202,31 @@ def show_hud(*, wake: bool = False, fullscreen: bool = True) -> bool:
         return opened
 
 
-def minimize_hud() -> None:
-    """Reveal the user's desktop before a screenshot or a vision action."""
+def minimize_hud(*, include_skydive: bool = True) -> int | None:
+    """Return only the Skydive window we temporarily moved out of the way."""
     import ctypes
 
     if sys.platform != "win32":
         return
     user32 = ctypes.windll.user32
-    for title in (SKYDIVE_TITLE, HUD_TITLE):
+    hidden = None
+    for title in ((SKYDIVE_TITLE, HUD_TITLE) if include_skydive else (HUD_TITLE,)):
         hwnd = _window(title)
         if hwnd and not user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, 6)
+            if title == SKYDIVE_TITLE:
+                hidden = hwnd
             time.sleep(0.25)
+    return hidden
+
+
+def restore_skydive(hwnd: int | None) -> None:
+    """Restore the same window without taking keyboard focus from the user's app."""
+    if sys.platform != "win32" or not isinstance(hwnd, int):
+        return
+    gui = import_module("win32gui")
+    try:
+        if gui.IsIconic(hwnd) and SKYDIVE_TITLE in gui.GetWindowText(hwnd):
+            gui.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+    except gui.error:
+        pass  # The session was closed while the task ran.

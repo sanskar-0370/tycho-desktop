@@ -23,7 +23,7 @@ Start with one PC. **Opening known apps and sites requires no bot token, AI mode
 
 ![Tycho Command capsule, captured in its own test window](docs/images/tycho-command.png)
 
-**Ctrl + Space** opens the compact command window on the active display and starts listening. Click the text field to type instead. Press the shortcut again or **Esc** to cancel. **Ctrl + Shift + Space** brings back the full desktop HUD. A spoken wake still opens the full HUD.
+**Ctrl + Space** opens the compact command window and starts listening. After each task the window stays open. Type your next command or press **Ctrl + Space** again when idle to speak. **Esc** cancels the current task and leaves the session open. Click **×** or say **“End this session”** to close Skydive. **Ctrl + Shift + Space** brings back the full desktop HUD. A spoken wake still opens the full HUD.
 
 In **Settings → Windows shortcuts**, assign two distinct combinations of Ctrl or Alt, optional Shift, and a letter, digit or Space. Save, exit Tycho and restart. Check the status beside each shortcut. Another program may already own it.
 

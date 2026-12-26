@@ -35,7 +35,7 @@ from tycho.desktop.control.vision_loop import (
 from tycho.desktop.control.workflows import PRIVATE, SECRET, plan, uses_screen
 from tycho.desktop.control.youtube import youtube_request
 from tycho.desktop.hud.services import Emit, Payload, Review, model_status, sample
-from tycho.desktop.launcher import exit_hud_fullscreen, minimize_hud, show_hud
+from tycho.desktop.launcher import exit_hud_fullscreen, minimize_hud, restore_skydive, show_hud
 from tycho.desktop.shortcuts import PREFS, Shortcuts, validate
 from tycho.desktop.telemetry import (
     get_gpu_telemetry,
@@ -51,6 +51,20 @@ from tycho.shared.models import AgentEvent, BrainTarget, EventType, NodeSource
 from tycho.shared.router import ModelRouter
 
 logger = logging.getLogger(__name__)
+
+
+def is_session_end(text: str) -> bool:
+    """Only standalone dismissal requests, never dictation or part of a goal."""
+    return bool(
+        re.fullmatch(
+            r"(?:(?:end|close|finish) (?:(?:this|the|my) )?(?:skydive )?session|"
+            r"(?:close|dismiss|hide) (?:skydive|(?:the )?(?:tycho )?capsule))"
+            r"(?:,? please)?[.!?]*",
+            normalize_request(text),
+            re.I,
+        )
+    )
+
 
 _HUD_HTML_PATH = Path(__file__).resolve().parent / "hud" / "index.html"
 GREETINGS = ("Ready.", "Yes?", "Listening.")
@@ -188,6 +202,7 @@ def build_desktop_app(
     samples: Payload = {}
     active_sockets: set[WebSocket] = set()
     live: set[WebSocket] = set()
+    skydive_clients: set[WebSocket] = set()
     jobs: set[asyncio.Task[None]] = set()
     pending: deque[tuple[str, NodeSource]] = deque(maxlen=4)
     greetings = cycle(GREETINGS)
@@ -253,13 +268,27 @@ def build_desktop_app(
         jobs.add(task)
         task.add_done_callback(jobs.discard)
 
+    async def _end_session() -> None:
+        # Close command surfaces only. Leave completed playback and Tycho running.
+        _stop(pause_video=False)
+        capsule.post({"type": "hide"})
+        for ws in tuple(skydive_clients):
+            with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
+                await ws.send_json({"type": "session_ended"})
+        await _event({"type": "state", "queue": []})
+
     async def _capsule_action(action: str, value: str) -> None:
         if action == "desktop":
             await asyncio.to_thread(show_hud)
         elif action in ("yes", "no"):
             review.resolve(value, action == "yes")
-        elif action == "toggle" and not capsule.visible:
-            if not capsule.show():
+        elif action == "close":
+            await _end_session()
+        elif action == "toggle" and (
+            not capsule.visible
+            or not (state["listening"] or state["task"] or state["speaking"] or review.pending)
+        ):
+            if not capsule.visible and not capsule.show():
                 await asyncio.to_thread(show_hud)
                 return
             if review.pending:
@@ -335,14 +364,17 @@ def build_desktop_app(
         shortcuts=shortcuts,
         enable_voice_wake=enable_wake_daemon,
         abort_active=lambda text: (
-            is_voice_abort(text)
-            and (
-                state["task"] is not None
-                or review.pending is not None
-                or bool(state["listening"])
-                or capsule.visible
-                or bool(state["speaking"])
-                or bool(state.get("capture"))
+            (bool(capsule.visible or skydive_clients) and is_session_end(text))
+            or (
+                is_voice_abort(text)
+                and (
+                    state["task"] is not None
+                    or review.pending is not None
+                    or bool(state["listening"])
+                    or capsule.visible
+                    or bool(state["speaking"])
+                    or bool(state.get("capture"))
+                )
             )
         ),
     )
@@ -502,12 +534,14 @@ def build_desktop_app(
             return _reply(source, "Queued.", brain, "queued")
 
         task_turn = generation
+        hidden_window = None
 
         async def _finish(text: str) -> None:
             while worker.is_running:
                 await asyncio.sleep(0.01)
             if vision:
                 await _capture(False)
+            restore_skydive(hidden_window)
             result = _reply(source, text, brain, worker.outcome)
             await _broadcast(result)
             state["task"] = None
@@ -531,19 +565,17 @@ def build_desktop_app(
             if current and current.is_running():
                 asyncio.run_coroutine_threadsafe(_finish(text), current)
 
-        if execute_reflexes and any(s.kind in ("fill", "invoke", "tab") for s in plan(goal)):
-            await asyncio.to_thread(minimize_hud)
-            if generation != task_turn or state["privacy"]:
-                return _reply(source, "Cancelled.", brain, "stopped")
-        if vision and execute_reflexes:
+        if execute_reflexes and (
+            vision or any(s.kind in ("fill", "invoke", "tab") for s in plan(goal))
+        ):
             if state["privacy"]:
                 return _reply(source, "Screen access is private.", brain, "error")
-            turn = generation
-            await asyncio.to_thread(minimize_hud)
-            if not capsule.visible:
-                capsule.show()
-            if state["privacy"] or turn != generation:
+            hidden_window = await asyncio.to_thread(minimize_hud)
+            if state["privacy"] or task_turn != generation:
+                restore_skydive(hidden_window)
                 return _reply(source, "Automation cancelled.", brain, "stopped")
+            if vision and not capsule.visible:
+                capsule.show()
         if vision:
             await _capture(True)
         else:
@@ -555,6 +587,7 @@ def build_desktop_app(
             on_done=_done,
         )
         if not started:
+            restore_skydive(hidden_window)
             if vision:
                 await _capture(False)
             return _reply(source, "Agent busy.", brain, "error")
@@ -605,11 +638,12 @@ def build_desktop_app(
             ):
                 return _reply("vision", "Screen reading cancelled.", "local", "stopped")
             async with screen_lock:
-                await asyncio.to_thread(minimize_hud)
+                hidden_window = await asyncio.to_thread(minimize_hud)
+                if state["privacy"] or turn != generation:
+                    restore_skydive(hidden_window)
+                    return _reply("vision", "Cancelled.", "local", "stopped")
                 if not capsule.visible:
                     capsule.show()
-                if state["privacy"] or turn != generation:
-                    return _reply("vision", "Cancelled.", "local", "stopped")
                 await _capture(True)
                 try:
                     result = ""
@@ -623,6 +657,7 @@ def build_desktop_app(
                         result = "Protected content withheld."
                 finally:
                     await _capture(False)
+                    restore_skydive(hidden_window)
             status = (
                 "error"
                 if result.startswith(("Screen vision failed", "I captured the"))
@@ -664,6 +699,12 @@ def build_desktop_app(
         return _reply("core", reply.get("text", ""), used, status)
 
     async def _command(text: str, brain: BrainTarget, source: NodeSource, emit: Emit) -> None:
+        if is_session_end(text):
+            if capsule.visible or skydive_clients:
+                await _end_session()
+            else:
+                await emit(_reply("reflex", "Skydive is already closed.", "local", "stopped"))
+            return
         start = time.perf_counter()
         turn = generation
         capsule.post({"type": "understanding"})
@@ -684,7 +725,7 @@ def build_desktop_app(
         try:
             if state["privacy"]:
                 return
-            if is_voice_abort(inline_command):
+            if is_voice_abort(inline_command) or is_session_end(inline_command):
                 await _command(
                     inline_command, BrainTarget.AUTO, NodeSource.DESKTOP_VOICE, _broadcast
                 )
@@ -748,7 +789,8 @@ def build_desktop_app(
                         cancel=cancel_follow_up,
                     )
                     if not pcm:
-                        capsule.post({"type": "hide"})
+                        if turn == generation:
+                            await _event({"type": "ready"})
                         return
                 else:
                     pcm = await asyncio.to_thread(stt.record_command_until_silence)
@@ -779,6 +821,7 @@ def build_desktop_app(
             "stop listening",
             "goodbye",
         }:
+            await _event({"type": "ready"})
             return
         if not text:
             await emit(
@@ -896,6 +939,8 @@ def build_desktop_app(
         active_sockets.add(websocket)
         if websocket.query_params.get("live") == "1":
             live.add(websocket)
+            if websocket.query_params.get("surface") == "skydive":
+                skydive_clients.add(websocket)
             disconnected.clear()
             clients.set()
             if samples:
@@ -946,7 +991,7 @@ def build_desktop_app(
                 state["privacy"] = private
                 if private:
                     _stop()
-                    capsule.post({"type": "hide"})
+                    capsule.post({"type": "clear"})
                     wake_daemon.private.set()
                     stt.muted.set()
                     state["camera_enabled"] = False
@@ -1028,6 +1073,7 @@ def build_desktop_app(
         finally:
             active_sockets.discard(websocket)
             live.discard(websocket)
+            skydive_clients.discard(websocket)
             if not live and not capsule.visible:
                 review.cancel()
                 clients.clear()

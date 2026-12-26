@@ -12,6 +12,7 @@
       <path d="M16 4L20 13L16 22L12 13Z" fill="currentColor"/>
     </svg>
     <strong>SKYDIVE</strong> <span id="link">Connecting to Tycho</span>
+    <button id="close" type="button" aria-label="Close Skydive" title="End this session">×</button>
   </header>
   <form id="command">
     <label for="goal">What should I do?</label>
@@ -20,6 +21,7 @@
   </form>
   <footer><button id="listen" disabled>Speak</button><button id="stop" disabled>Stop · Esc</button></footer>
   <output id="status" aria-live="polite">Waiting for Tycho…</output>
+  <button id="reopen" hidden>Start a new session</button>
   <dialog id="review"><strong>Review action</strong><pre id="details"></pre>
     <button id="deny" autofocus>Deny</button> <button id="allow">Allow once</button>
   </dialog>

@@ -129,9 +129,9 @@ class Capsule:
             width = height = 0
             scale = 1.0
             work = (0, 0, 1000, 800)
-            deadline = 0.0
             bars = [0.0] * 13
             closing = False
+            last_frame: tuple[object, ...] = ()
             self.runnable = True
 
             def restore() -> None:
@@ -141,20 +141,19 @@ class Capsule:
                 passive()
 
             def submit() -> None:
-                nonlocal deadline, state
+                nonlocal state
                 value = entry.get().strip()
                 if value and not decision:
                     entry.delete(0, "end")
                     restore()
-                    deadline = 0
                     state = "understanding"
                     self.dispatch("text", value)
 
             def action(event: tk.Event[Any]) -> None:
-                nonlocal deadline, decision
+                nonlocal decision
                 x = (width - event.x) / scale
                 if x < 43:
-                    self.dispatch("cancel", "")
+                    self.dispatch("close", "")
                 elif decision and x < 187:
                     if x < 115 and len(detail) > 100:
                         from tkinter import messagebox
@@ -174,20 +173,19 @@ class Capsule:
                 elif x < 82:
                     submit()
                 else:
-                    deadline = 0
                     edit()
 
             canvas.bind("<Button-1>", action)
 
             def tick() -> None:
                 nonlocal \
+                    last_frame, \
                     width, \
                     height, \
                     work, \
                     scale, \
                     state, \
                     detail, \
-                    deadline, \
                     decision, \
                     target, \
                     closing
@@ -207,7 +205,7 @@ class Capsule:
                         state, detail, decision = "activating", "", ""
                         entry.delete(0, "end")
                         closing = False
-                        deadline = now + 12
+                        last_frame = ()
                     elif kind == "review":
                         request = event["pending"]
                         decision = request["id"] if request else ""
@@ -217,28 +215,31 @@ class Capsule:
                             if request
                             else ""
                         )
-                        deadline = 0
                     elif kind == "listening" and event["active"]:
-                        state, detail, deadline = "listening", "", 0
+                        state = "listening"
+                        if not event.get("follow_up"):
+                            detail = ""
                     elif kind in ("transcribing", "planning", "understanding"):
-                        state, deadline = kind, 0
+                        state = kind
                     elif kind == "reply" and not decision:
                         state = event["status"]
                         detail = event.get("text", "")
-                        deadline = 0 if state in ("executing", "queued") else now + 4
                         if state == "stopped":
-                            deadline = now + 0.55
                             entry.delete(0, "end")
                             restore()
                     elif kind == "idle":
-                        state, detail, deadline = "idle", "", now + 15
-                    elif kind == "hide":
-                        closing = True
+                        state, detail = "idle", ""
+                    elif kind == "ready" and state in ("listening", "transcribing"):
+                        state = "idle"
+                    elif kind in ("clear", "hide"):
+                        entry.delete(0, "end")
+                        state, detail, decision = "idle", "", ""
+                        restore()
+                        if kind == "hide":
+                            closing = True
                 if not self.visible:
                     root.after(100, tick)
                     return
-                if deadline and now > deadline and not entry.get():
-                    closing = True
                 x, y, w = placement(work, scale, bool(detail))
                 h = int(scale * (122 if decision else 94 if detail else 64))
                 if closing:
@@ -261,6 +262,21 @@ class Capsule:
                     root.after(80, restore)
                 if gui.GetWindowRect(hwnd) != (x, y, x + width, y + height):
                     gui.SetWindowPos(hwnd, -1, x, y, width, height, 0x10)
+                # A persistent, idle capsule needs no continuous canvas animation.
+                frame = (
+                    state,
+                    detail,
+                    decision,
+                    width,
+                    height,
+                    scale,
+                    root.focus_get(),
+                    bool(entry.get()),
+                )
+                if frame == last_frame and state not in ("listening", "executing", "planning"):
+                    root.after(80, tick)
+                    return
+                last_frame = frame
                 canvas.delete("all")
                 accent = {"error": "#ff8681", "completed": "#69e6b9", "listening": "#76d7ff"}.get(
                     state, GOLD

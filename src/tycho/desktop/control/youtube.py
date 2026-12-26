@@ -270,7 +270,7 @@ class YouTubePlayer:
         verified = False
         try:
             _check(cancelled)
-            minimize_hud()
+            minimize_hud(include_skydive=False)
             _check(cancelled)
             if not self._driver:
                 self._driver = sync_playwright().start()

@@ -206,7 +206,14 @@ def test_capsule_voice_and_text_on_one_bridge(
                 assert msg.get("status") != "error"
             assert site in msg["text"]
         keys[0].actions[1]()
+        # A persistent idle capsule can start another voice turn without reopening.
         keys[0].actions[0]()
+        assert ws.receive_json()["type"] == "listening"
+        while (msg := ws.receive_json()).get("status") != "completed":
+            assert msg.get("status") != "error"
+        assert "github.com" in msg["text"]
+        instances[0].dispatch("cancel", "")
         assert ws.receive_json()["status"] == "stopped"
+        assert instances[0].visible
     assert hud.called and len(instances) == 1
     core.send_command.assert_not_called()

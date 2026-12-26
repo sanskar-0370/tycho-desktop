@@ -1,5 +1,6 @@
 :root{color-scheme:dark;--amber:#ffb456;--edge:#37404b;font:15px/1.4 "Segoe UI",system-ui,sans-serif;color:#edf1f5;background:#0a0d11}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0}
 main{max-width:660px;margin:0 auto;padding:clamp(16px,5vw,32px)}
 header,form div,footer{display:flex;gap:10px;align-items:center}
@@ -16,6 +17,8 @@ button:enabled:hover{border-color:var(--amber);filter:brightness(1.13)}
 footer{margin:12px 0 20px}
 footer button{padding:5px 11px;font-size:14px}
 #stop{margin-left:auto}
+#close{font:22px/1 "Segoe UI",sans-serif;padding:4px 9px;color:#edf1f5}
+#reopen{margin-top:16px}
 output{display:block;color:#bdcbd8;overflow-wrap:anywhere}
 output[data-state=error]{color:#ff9387}
 output[data-state=completed]{color:#74d7b2}

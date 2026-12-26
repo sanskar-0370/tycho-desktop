@@ -4,6 +4,10 @@
 
 Double-click **Skydive**, press **Ctrl + Space** for the native capsule or open Tycho's dashboard. The [Skydive web app](http://127.0.0.1:8766/skydive) is available while Tycho Desktop is running.
 
+Skydive stays open after each result, error or cancellation. Silence ends the brief follow-up recording. Type again, choose **Speak**, or press **Ctrl + Space** when the capsule is idle. **Stop** and **Esc** interrupt a task without closing the session.
+
+Click **×**, or say or type **“End this session”** or **“Close Skydive”**. The shared session ends across the capsule and Skydive popups. Tycho keeps running in the background. With voice wake enabled, the close phrase works while idle without a wake word. If a browser blocks closing a manually opened tab, the page disconnects and offers **Start a new session**.
+
 For an existing checkout, exit Tycho and update the desktop dependencies in PowerShell from the project folder.
 
 ~~~powershell
