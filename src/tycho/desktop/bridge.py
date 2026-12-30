@@ -38,6 +38,8 @@ from tycho.desktop.hud.services import Emit, Payload, Review, model_status, samp
 from tycho.desktop.launcher import exit_hud_fullscreen, minimize_hud, restore_skydive, show_hud
 from tycho.desktop.shortcuts import PREFS, Shortcuts, validate
 from tycho.desktop.telemetry import (
+    ResourceMonitor,
+    describe_resources,
     get_gpu_telemetry,
     get_local_telemetry,
     get_top_processes,
@@ -197,6 +199,7 @@ def build_desktop_app(
     loop: asyncio.AbstractEventLoop | None = None
     clients = asyncio.Event()
     screen_lock = asyncio.Lock()
+    monitor = ResourceMonitor()
     launch_lock = asyncio.Lock()
     disconnected = asyncio.Event()
     samples: Payload = {}
@@ -210,11 +213,12 @@ def build_desktop_app(
     speech_lock = asyncio.Lock()
     generation = 0
     speaking_event = threading.Event()
+    voice_wake = enable_wake_daemon and not settings.tycho_voice_on_demand
     tts = synthesizer or VoiceSynthesizer(
         speaking_event=speaking_event, neural=NeuralVoice.installed()
     )
     stt = listener or VoiceListener(
-        speaking_event=speaking_event, idle_unload_s=0 if enable_wake_daemon else 120
+        speaking_event=speaking_event, idle_unload_s=0 if voice_wake else 120
     )
     local_router = ModelRouter(
         settings.model_copy(
@@ -231,7 +235,7 @@ def build_desktop_app(
         "camera_enabled": False,
         "voice_enabled": enable_voice_by_default,
         "theme": "amber",
-        "wake_enabled": enable_wake_daemon,
+        "wake_enabled": voice_wake,
         "can_exit": shutdown is not None,
         "listening": False,
         "follow_up": False,
@@ -328,6 +332,11 @@ def build_desktop_app(
 
     review = Review(_event)
 
+    async def _release_idle_voice(voice: NeuralVoice) -> None:
+        while True:
+            await asyncio.sleep(30)
+            await asyncio.to_thread(voice.release_idle)
+
     def _approve(tool: str, args: Payload) -> bool:
         current = loop
         if (
@@ -362,7 +371,7 @@ def build_desktop_app(
         speaking_event,
         _on_wake,
         shortcuts=shortcuts,
-        enable_voice_wake=enable_wake_daemon,
+        enable_voice_wake=voice_wake,
         abort_active=lambda text: (
             (bool(capsule.visible or skydive_clients) and is_session_end(text))
             or (
@@ -424,6 +433,7 @@ def build_desktop_app(
 
     async def _local_stats() -> Payload:
         data = await asyncio.to_thread(get_local_telemetry, include_gpu=False)
+        monitor.observe(data)
         data["gaze"] = gaze_tracker.get_gaze()
         if state["camera_enabled"] and not gaze_tracker.is_running:
             state["camera_enabled"] = False
@@ -453,10 +463,12 @@ def build_desktop_app(
                     _spawn(_monitor())
                     if open_capsule:
                         _spawn(_capsule_action("toggle", ""))
-                    if listener is None:
+                    if voice_wake and listener is None:
                         _spawn(asyncio.to_thread(stt.warm_up))
-                        if tts.neural is not None:
+                        if state["voice_enabled"] and tts.neural is not None:
                             _spawn(asyncio.to_thread(tts.neural.warm_up, *GREETINGS))
+                if synthesizer is None and tts.neural is not None:
+                    _spawn(_release_idle_voice(tts.neural))
                 yield
             finally:
                 loop = None
@@ -471,6 +483,10 @@ def build_desktop_app(
                 for task in jobs:
                     task.cancel()
                 await asyncio.gather(*jobs, return_exceptions=True)
+                if listener is None:
+                    await asyncio.to_thread(stt.unload)
+                if synthesizer is None and tts.neural is not None:
+                    await asyncio.to_thread(tts.neural.release_idle, 0)
                 if gaze_tracker.is_running:
                     await asyncio.to_thread(gaze_tracker.stop)
 
@@ -608,6 +624,10 @@ def build_desktop_app(
 
         if SECRET.search(request) or PRIVATE.search(request):
             return _reply("desktop", "Enter protected information yourself.", "local", "error")
+        if re.fullmatch(
+            r"(?:show |check )?(?:system status|system resources|ram usage)[.!?]*", request, re.I
+        ):
+            return _reply("local", describe_resources(await _local_stats()), "local", "completed")
         if youtube_request(request):
             return await _start_task(request, source)
         steps = plan(request)
@@ -695,6 +715,13 @@ def build_desktop_app(
             answer = await local_router.generate(event, history=[])
             if answer.brain_used == BrainTarget.OLLAMA:
                 return _reply("local", answer.text, "ollama", "completed")
+            return _reply(
+                "local",
+                "Core did not respond and local Ollama could not answer. "
+                "Check Ollama and the configured model. Built-in commands still work.",
+                "offline",
+                "error",
+            )
         status = "error" if used in {"offline", "auto"} else "completed"
         return _reply("core", reply.get("text", ""), used, status)
 
@@ -785,7 +812,7 @@ def build_desktop_app(
                     pcm = await asyncio.to_thread(
                         stt.record_command_until_silence,
                         start_timeout=follow_up_seconds,
-                        silence_seconds=0.65,
+                        silence_seconds=0.55,
                         cancel=cancel_follow_up,
                     )
                     if not pcm:
@@ -865,6 +892,7 @@ def build_desktop_app(
             asyncio.to_thread(get_local_telemetry),
             bridge_client.fetch_core_status(),
         )
+        monitor.observe(asus_stats)
         return {
             "type": "telemetry",
             "asus": asus_stats,
@@ -882,7 +910,7 @@ def build_desktop_app(
     async def get_state() -> dict[str, Any]:
         return {
             **state,
-            "wake_running": wake_daemon.is_running,
+            "wake_running": voice_wake and wake_daemon.is_running,
             "hotkey": wake_daemon.hotkey_registered,
             "bindings": shortcuts.keys,
             "registered": shortcuts.registered,

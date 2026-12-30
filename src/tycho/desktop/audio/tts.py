@@ -125,7 +125,7 @@ class VoiceSynthesizer:
 
         if not chunks:
             return np.zeros(0, dtype=np.float32)
-        return np.concatenate(chunks).astype(np.float32)
+        return np.concatenate(chunks).astype(np.float32, copy=False)
 
     async def _render(self, text: str, local: bool, serious: bool) -> Audio | None:
         if self.neural:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import platform
 import subprocess
+import time
 from typing import Any
 
 import psutil  # type: ignore[import-untyped]
@@ -80,6 +81,10 @@ def get_gpu_telemetry() -> dict[str, Any]:
 def get_local_telemetry(*, include_gpu: bool = True) -> dict[str, Any]:
     vm = psutil.virtual_memory()
     disk = psutil.disk_usage(".")
+    try:
+        net = psutil.net_io_counters()
+    except (psutil.Error, OSError):
+        net = None
     return {
         "device": platform.node(),
         "os": f"{platform.system()} {platform.release()}",
@@ -89,8 +94,57 @@ def get_local_telemetry(*, include_gpu: bool = True) -> dict[str, Any]:
         "ram_used_gb": round(float(vm.used) / (1024**3), 1),
         "ram_total_gb": round(float(vm.total) / (1024**3), 1),
         "disk_percent": round(float(disk.percent), 1),
+        "tycho_mib": round(psutil.Process().memory_info().rss / 2**20, 1),
+        "_network": (net.bytes_recv, net.bytes_sent) if net else None,
+        "_sample_time": time.monotonic(),
         **({"gpu": get_gpu_telemetry()} if include_gpu else {}),
     }
+
+
+class ResourceMonitor:
+    """Constant-space rate and threshold tracking, owned by one bridge event loop."""
+
+    def __init__(self) -> None:
+        self._previous: tuple[float, int, int] | None = None
+        self._high: set[str] = set()
+
+    def update(
+        self, data: dict[str, Any], counters: tuple[int, int] | None, now: float
+    ) -> None:
+        previous = self._previous
+        if counters is None:
+            self._previous = None
+        elif previous is None or now - previous[0] >= 0.5:
+            self._previous = (now, *counters)
+            if previous and now - previous[0] <= 15:
+                elapsed = now - previous[0]
+                for key, value, old in zip(
+                    ("rx_kib_s", "tx_kib_s"), counters, previous[1:], strict=True
+                ):
+                    if value >= old:
+                        data[key] = round((value - old) / 1024 / elapsed, 1)
+        for key in ("ram", "disk"):
+            percent = data.get(key + "_percent")
+            if percent is None:
+                continue
+            if percent >= 90:
+                self._high.add(key)
+            elif percent < 85:
+                self._high.discard(key)
+        data["pressure"] = sorted(self._high)
+
+    def observe(self, data: dict[str, Any]) -> None:
+        self.update(data, data.pop("_network", None), data.pop("_sample_time", time.monotonic()))
+
+
+def describe_resources(data: dict[str, Any]) -> str:
+    message = (
+        f"CPU {data['cpu_percent']}%, RAM {data['ram_percent']}%, "
+        f"disk {data['disk_percent']}%. Tycho uses {data['tycho_mib']} MiB."
+    )
+    if "rx_kib_s" in data and "tx_kib_s" in data:
+        message += f" Network {data['rx_kib_s']} KiB/s down, {data['tx_kib_s']} KiB/s up."
+    return message
 
 
 def get_top_processes(limit: int = 24, sort_by: str = "ram") -> list[dict[str, Any]]:

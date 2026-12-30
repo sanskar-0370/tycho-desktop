@@ -231,6 +231,13 @@ function receive(data){
       const s=data[field],prev=stats[field];
       if(field==="asus"){
         eye.gaze(state.privacy?null:s.gaze);
+        for(const resource of s.pressure||[]){
+          if(!prev?.pressure?.includes(resource)){
+            const warning=`${resource.toUpperCase()} usage reached ${s[resource+"_percent"]}%`;
+            log("Resources",warning,"error");
+            notify(warning,true);
+          }
+        }
         if(!prev&&s.device)log("System recognized",[s.device,s.os].join(" · "));
       }else if(s.online!=null && (s.online!==prev?.online||s.available!==prev?.available)){
         if(field==="ollama")log("Ollama",s.online?s.name+(s.available?" installed":" missing"):"Service unreachable.",s.available?"ok":"error");

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import gc
 import logging
+import math
 import re
 import threading
+from collections import deque
 from collections.abc import Sequence
 from typing import Any
 
@@ -118,7 +120,7 @@ class VoiceListener:
     def record_command_until_silence(
         self,
         max_seconds: float = 9.5,
-        silence_seconds: float = 0.9,
+        silence_seconds: float = 0.55,
         threshold: float = 0.015,
         cancel: threading.Event | None = None,
         start_timeout: float | None = None,
@@ -131,12 +133,15 @@ class VoiceListener:
             logger.warning("sounddevice not installed; skipping microphone capture.")
             return b""
 
-        block_s = 0.1
-        block_frames = int(self._sample_rate * block_s)
-        max_blocks = max(1, int(max_seconds / block_s))
-        silence_blocks_limit = max(1, int(silence_seconds / block_s))
-
-        chunks: list[np.ndarray[Any, Any]] = []
+        # Consume 50 ms at a time. Keep only a short lead-in while waiting,
+        # then append PCM directly instead of keeping an array per block.
+        block_frames = max(1, self._sample_rate // 20)
+        block_s = block_frames / self._sample_rate
+        max_blocks = max(1, math.ceil(max_seconds / block_s))
+        silence_blocks_limit = max(1, math.ceil(silence_seconds / block_s))
+        pre_roll: deque[bytes] = deque(maxlen=min(6, max_blocks - 1))
+        audio = bytearray()
+        recorded = 0
         heard_speech = False
         silent_blocks = 0
         waiting_blocks = 0
@@ -151,7 +156,7 @@ class VoiceListener:
                 self.microphone_ready.set()
                 # A wake phrase can begin at any point, even just before an idle timeout.
                 # Keep the stream open between phrases with only 300 ms of pre-roll.
-                while len(chunks) < max_blocks:
+                while recorded < max_blocks:
                     if (
                         self.interrupt.is_set()
                         or self.muted.is_set()
@@ -159,25 +164,31 @@ class VoiceListener:
                     ):
                         return b""
                     if self._speaking_event.is_set():
-                        break
+                        return b""
                     data, _overflowed = stream.read(block_frames)
-                    mono = data[:, 0].copy()
-                    rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+                    mono = data[:, 0]
+                    rms = math.sqrt(float(np.dot(mono, mono)) / len(mono)) if mono.size else 0.0
                     self.level = rms
-                    chunks.append(mono)
-                    if rms >= threshold:
+                    if not heard_speech:
+                        if rms < threshold:
+                            waiting_blocks += 1
+                            if start_timeout is not None:
+                                if waiting_blocks * block_s >= start_timeout:
+                                    return b""
+                            elif cancel is None and waiting_blocks >= max_blocks:
+                                return b""
+                            pre_roll.append(mono.tobytes())
+                            continue
                         heard_speech = True
-                        silent_blocks = 0
-                    elif heard_speech:
-                        silent_blocks += 1
-                        if silent_blocks >= silence_blocks_limit:
-                            break
-                    elif cancel is not None or start_timeout is not None:
-                        waiting_blocks += 1
-                        if start_timeout is not None and waiting_blocks * block_s >= start_timeout:
-                            return b""
-                        if len(chunks) > 3:
-                            del chunks[0]
+                        recorded = len(pre_roll)
+                        for block in pre_roll:
+                            audio.extend(block)
+                        pre_roll.clear()
+                    audio.extend(mono.tobytes())
+                    recorded += 1
+                    silent_blocks = silent_blocks + 1 if rms < threshold else 0
+                    if silent_blocks >= silence_blocks_limit:
+                        break
         except Exception as exc:
             self.microphone_ready.clear()
             logger.warning("Microphone capture failed: %s", exc)
@@ -186,10 +197,9 @@ class VoiceListener:
         finally:
             self.level = 0
             self.microphone_ready.clear()
-        if not chunks or not heard_speech:
+        if self.muted.is_set() or self.interrupt.is_set() or (cancel and cancel.is_set()):
             return b""
-        audio = np.concatenate(chunks).astype(np.float32)
-        return audio.tobytes()
+        return bytes(audio)
 
     def transcribe(self, pcm_bytes: bytes) -> str:
         if not pcm_bytes:
@@ -197,7 +207,7 @@ class VoiceListener:
         audio = np.frombuffer(pcm_bytes, dtype=np.float32).copy()
         peak = float(np.max(np.abs(audio))) if audio.size else 0.0
         if peak > 0.0:
-            audio = audio / peak
+            audio /= peak
         if audio.size == 0:
             return ""
 

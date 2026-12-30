@@ -81,6 +81,10 @@ The HUD is served at `http://127.0.0.1:8766`. A missing Core is normal on a sing
 
 ## Try a command
 
+Ask **System status** for local CPU, RAM, disk and Tycho process memory even when Core and Ollama are offline. In Draconis, **Node details** also shows network rates after two samples. High RAM or disk use triggers a local warning at 90%.
+
+For lower idle memory, set `TYCHO_VOICE_ON_DEMAND=true` in your local `.env` and restart. This turns off passive wake listening. Press **Ctrl + Space** or use **Speak** to start a voice turn. The first response after idle may take longer. Keep the default `false` for **Hey Tycho**. See the [architecture, release gates and benchmarks](docs/desktop-intelligence.md).
+
 | Say or type | What to expect |
 | --- | --- |
 | **Hey Tycho** → wait for the cue → **Open GitHub** | A short greeting and chime, then a local browser action. **Okay Tyco** also works. |

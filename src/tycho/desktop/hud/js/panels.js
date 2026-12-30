@@ -81,7 +81,12 @@ export function instruments(data){
     measure("cpu",a.cpu_percent);
     measure("ram",a.ram_percent,a.ram_total_gb?`${a.ram_used_gb} / ${a.ram_total_gb} GB`:"");
     node("asus",a.device?true:null,a.device);
-    $("devices").dataset.local=[a.os,a.cores?`${a.cores} logical processors`:""].filter(Boolean).join(" · ");
+    $("devices").dataset.local=[
+      [a.os,a.cores?`${a.cores} logical processors`:""].filter(Boolean).join(" · "),
+      a.tycho_mib!=null?`Tycho ${a.tycho_mib} MiB · Disk ${a.disk_percent}% used`:"",
+      a.rx_kib_s!=null && a.tx_kib_s!=null?`Network ↓ ${a.rx_kib_s} ↑ ${a.tx_kib_s} KiB/s`:"",
+      a.pressure?.length?`High usage · ${a.pressure.join(" / ").toUpperCase()}`:""
+    ].filter(Boolean).join("\n");
   }
   if("gpu" in data || data.asus===null){
     const g=data.gpu?.available?data.gpu:{};

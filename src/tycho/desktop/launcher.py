@@ -207,7 +207,7 @@ def minimize_hud(*, include_skydive: bool = True) -> int | None:
     import ctypes
 
     if sys.platform != "win32":
-        return
+        return None
     user32 = ctypes.windll.user32
     hidden = None
     for title in ((SKYDIVE_TITLE, HUD_TITLE) if include_skydive else (HUD_TITLE,)):

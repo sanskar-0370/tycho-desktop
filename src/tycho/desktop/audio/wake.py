@@ -128,7 +128,7 @@ class WakeWordDaemon:
                 continue
             pcm = self._listener.record_command_until_silence(
                 max_seconds=8.0,
-                silence_seconds=0.65,
+                silence_seconds=0.50,
                 threshold=0.015,
                 cancel=self._paused,
             )

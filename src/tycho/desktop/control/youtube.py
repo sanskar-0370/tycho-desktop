@@ -9,11 +9,13 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, quote_plus, urlsplit
 
-from playwright.sync_api import Browser, Error, Page, Playwright, sync_playwright
-
 from tycho.desktop.launcher import find_chromium_browser, minimize_hud
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, Page, Playwright
 
 CHANNEL = "UCjmJDM5pRKbUlVIzDYYWb6g"
 BASE = "https://www.youtube.com"
@@ -266,6 +268,8 @@ class YouTubePlayer:
     def _play(
         self, request: Request, cancelled: Callable[[], bool], report: Callable[[str], None]
     ) -> str:
+        from playwright.sync_api import Error, sync_playwright
+
         page = None
         verified = False
         try:
@@ -316,6 +320,8 @@ class YouTubePlayer:
     def pause(self) -> None:
         def pause_video() -> None:
             if self._page and not self._page.is_closed():
+                from playwright.sync_api import Error
+
                 with suppress(Error):
                     self._page.evaluate("document.querySelector('#movie_player video')?.pause()")
 
@@ -324,6 +330,8 @@ class YouTubePlayer:
 
     def _close(self) -> None:
         if self._browser:
+            from playwright.sync_api import Error
+
             with suppress(Error):
                 self._browser.close()
         if self._driver:

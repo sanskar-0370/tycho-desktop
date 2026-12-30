@@ -117,6 +117,24 @@ def exercise_states(page: Page, url: str) -> None:
         page.wait_for_selector(f'body[data-state="{state}"]')
 
     event("idle", type="state", mode="full", voice_enabled=True, wake_enabled=True)
+    ws.send(
+        json.dumps(
+            {
+                "type": "telemetry",
+                "asus": {
+                    "device": "Test desktop",
+                    "tycho_mib": 123.4,
+                    "disk_percent": 92,
+                    "pressure": ["disk"],
+                    "rx_kib_s": 10.7,
+                    "tx_kib_s": 4.5,
+                },
+            }
+        )
+    )
+    page.wait_for_function("document.querySelector('#devices').textContent.includes('123.4 MiB')")
+    details = page.locator("#devices").text_content() or ""
+    assert "10.7" in details and "High usage" in details
     event("wake", type="wake", greeting="Ready.")
     event("listening", type="listening", active=True, follow_up=True)
     assert "No wake word" in page.locator("#hint").inner_text()

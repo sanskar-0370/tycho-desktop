@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ class NeuralVoice:
         self._engine: Any = None
         self._style: Any = None
         self._disabled = False
+        self._last_used = 0.0
         self._phrases: dict[str, Audio] = {}
 
     @classmethod
@@ -38,6 +40,9 @@ class NeuralVoice:
         kokoro = import_module("kokoro_onnx")
         options = runtime.SessionOptions()
         options.intra_op_num_threads = 4
+        # Keep temporary allocations for long phrases out of the idle working set.
+        options.enable_cpu_mem_arena = False
+        options.enable_mem_pattern = False
         session = runtime.InferenceSession(
             str(self.folder / MODEL), options, providers=["CPUExecutionProvider"]
         )
@@ -76,4 +81,13 @@ class NeuralVoice:
                     return np.clip(pcm, -1.0, 1.0).astype(np.float32, copy=False), int(rate)
             except Exception as exc:
                 logger.warning("Could not synthesize speech: %s", exc)
+            finally:
+                self._last_used = time.monotonic()
             return None
+
+    def release_idle(self, seconds: float = 120.0) -> None:
+        """Retain the fixed greetings, release the larger session between conversations."""
+        with self._lock:
+            if self._engine is not None and time.monotonic() - self._last_used >= seconds:
+                self._engine = None
+                self._style = None

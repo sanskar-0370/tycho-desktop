@@ -9,13 +9,15 @@ import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from typing import TYPE_CHECKING
 from urllib.parse import quote_plus, urlsplit
-
-from playwright.sync_api import Browser, Error, Locator, Page, Playwright, sync_playwright
 
 from tycho.desktop.control.apps import resolve
 from tycho.desktop.control.workflows import Step
 from tycho.desktop.launcher import find_chromium_browser
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, Locator, Page, Playwright
 
 
 def destination(step: Step) -> str:
@@ -96,6 +98,8 @@ class LiveBrowser:
 
     def _open(self, flavor: str) -> Page:
         if not self._driver:
+            from playwright.sync_api import sync_playwright
+
             self._driver = sync_playwright().start()
         if self._browser and self._browser.is_connected() and flavor and flavor != self._flavor:
             self._browser.close()
@@ -121,6 +125,9 @@ class LiveBrowser:
         return self._page
 
     def execute(self, step: Step, stop: Callable[[], bool]) -> str:
+        _check(stop)
+        from playwright.sync_api import Error
+
         try:
             return self._pool.submit(self._act, step, stop).result()
         except Error as exc:
@@ -205,6 +212,8 @@ class LiveBrowser:
 
     def _close(self) -> None:
         if self._browser:
+            from playwright.sync_api import Error
+
             with suppress(Error):
                 self._browser.close()
         if self._driver:
