@@ -1,12 +1,12 @@
 # Tycho desktop intelligence
 
-**Engineering proposal and Phase 1 report · Windows 11**
+**Engineering roadmap and Phase 1–2 implementation notes · Windows 11**
 
 Use the ASUS laptop for interactive work. Keep the Ubuntu Lenovo service optional. The user can type a command, stop an action and check system status without reaching a model or the private network. The laptop controls its own desktop. An offline Core must never turn an ambiguous request into shell execution.
 
 ## Architecture and ownership
 
-The diagram shows the target structure. Phase 1 retains the existing bridge and workers. The next phases extract responsibilities behind the same user interfaces.
+The diagram shows the target structure. The bridge now shares a local task coordinator across both interfaces. Provider routing and long-term context remain later phases.
 
 ```text
 Draconis HUD  ·  Skydive  ·  Ctrl+Space  ·  microphone
@@ -48,7 +48,7 @@ Each phase has an independent release gate. Numeric targets below are initial en
 | HUD and monitoring | Show process RSS, disk use and network rates in Node details. Show RAM and disk warnings at 90%, reset below 85%. Reuse subscribed telemetry. Ask “System status” without a model. | No fabricated first rate or rates from reset counters. Trigger one warning per threshold crossing. Test five screen sizes, reduced motion, eleven states and offline status. |
 | Regression coverage | Benchmark a fresh interpreter. Exercise the real speech models only when explicitly requested. Keep CI independent of audio devices, model downloads and GitHub login. | Windows Ruff, strict MyPy and pytest pass. Check Linux Python 3.11 typing, including the explicit non-Windows return from the launcher. Run hosted CI before merge. |
 
-### 2 · Permissions, orchestration and background work — depends on Phase 1
+### 2 · Permissions, orchestration and background work — implementation and release gates
 
 | Item | Approach and tradeoff | Release gate |
 | --- | --- | --- |
@@ -56,6 +56,16 @@ Each phase has an independent release gate. Numeric targets below are initial en
 | Approval policy | Centralize risk checks in a single executor. Bind approval to the job, target and arguments. Require explicit review for delete, overwrite, process termination, external submissions, installation and shell scripts even in hands-free mode. | Every high-risk fixture produces one scoped review. Reusing a token or changing arguments fails. A screen label or model output cannot grant authorization. |
 | Job state and delegation | Replace queue tuples with job IDs, parent IDs, timestamps and state transitions. Keep one desktop owner. Allow two concurrent read-only workers. Start with the existing four waiting slots and eight-step limit. | Concurrent HUD and Skydive commands produce one execution per job. Progress survives client reconnect. No new foreground step starts after cancellation. A blocked provider cannot stall the UI. |
 | Scheduling and recovery | Add opt-in local schedules with time zone and missed-run policies. Persist minimal job metadata with SQLite. Retry a timed-out read once. Mark interrupted side effects as needing review. | Test sleep/resume, restart, clock changes and duplicate submissions. Zero replayed clicks, sends or file writes after a restart. Emit a cancellation acknowledgement within 250 ms at p95, measured separately from OS completion. |
+
+#### What runs today
+
+- `desktop/jobs.py` tracks one desktop owner, four waiting commands, four background checks and up to two concurrent diagnostic reads. Each worker attempt references a parent job. `bridge.py` publishes progress on the existing socket, provides `GET /api/jobs` and handles `cancel_job` with the job ID. The bridge rejects repeated client request IDs within its last 128 submissions. Repeating a spoken command creates a fresh request.
+- `control/tools.py` validates the six model tools and classifies parsed actions. Reviews expire after 90 seconds. The browser pins the reviewed element and checks the URL and element again. Process control rechecks the name and creation time. File reviews compare local identity and modification time. These checks narrow the opportunity for a target to change. They cannot make an external application transactional.
+- A five-minute foreground watchdog requests a cooperative stop. A synchronous call keeps the desktop until it returns. Tool time budgets reject late results. Only timed-out reads get a second attempt. Each background sample has a five-second budget. Cancel acknowledges the request separately from OS completion.
+- A one-shot diagnostic stores a UTC deadline and displays local time. The scheduler rechecks the wall clock at most five seconds apart while a check is pending. A late start has a 60-second grace period. A missing or corrupt job store disables durable scheduling. In preview mode a schedule only returns a description.
+- The local SQLite journal retains 32 terminal records plus outstanding jobs. It stores ID, kind, state and timestamps. No prompt, tool arguments, approval token, screenshot or diagnostic reading goes into that table. On startup, interrupted foreground actions become `review_required`, queued commands stop and only pending diagnostic timers resume.
+
+Run `pytest -q -s tests/test_jobs.py` for recovery, duplicate submission, scoped review, changed targets and the 40-sample cancellation benchmark. A Windows 11 run measured 4.11 ms at p95 through the in-process WebSocket client with real SQLite writes. This excludes network, speech and OS completion. Restart and missed deadlines use fixtures. Run `python scripts/check_live.py` on an interactive desktop to exercise a disposable browser form, a Windows button and cross-window scheduling and cancellation.
 
 ### 3 · Provider selection, memory and low-latency speech — depends on Phase 2
 

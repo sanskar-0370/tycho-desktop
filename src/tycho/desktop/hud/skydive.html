@@ -4,7 +4,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Skydive · Tycho</title>
 <link rel="stylesheet" href="/static/styles/skydive.css">
-<script src="/static/js/skydive.js" defer></script>
+<link rel="stylesheet" href="/static/styles/jobs.css">
+<script type="module" src="/static/js/skydive.js"></script>
 <main>
   <header>
     <svg aria-hidden="true" width="32" height="26" viewBox="0 0 32 26">
@@ -21,6 +22,7 @@
   </form>
   <footer><button id="listen" disabled>Speak</button><button id="stop" disabled>Stop · Esc</button></footer>
   <output id="status" aria-live="polite">Waiting for Tycho…</output>
+  <details id="jobs" hidden><summary>Recent jobs</summary><ol></ol></details>
   <button id="reopen" hidden>Start a new session</button>
   <dialog id="review"><strong>Review action</strong><pre id="details"></pre>
     <button id="deny" autofocus>Deny</button> <button id="allow">Allow once</button>

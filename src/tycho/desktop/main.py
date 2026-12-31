@@ -88,6 +88,7 @@ def main() -> None:
             follow_up_seconds=5.0,
             popup_on_wake="--no-browser" not in sys.argv,
             shutdown=shutdown,
+            job_path=Path("data/desktop-jobs.sqlite"),
         )
         server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
         if not hidden:

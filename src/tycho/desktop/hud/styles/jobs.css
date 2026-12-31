@@ -1,0 +1,7 @@
+#jobs{font:13px/1.45 "Segoe UI",system-ui,sans-serif;min-height:34px;margin:4px 12px;overflow:auto;max-height:min(30vh,240px)}
+#jobs summary{cursor:pointer;padding:7px 4px;color:var(--amber,#ffbe78);font-weight:600}
+#jobs ol{list-style:none;padding:0 4px;margin:0}
+#jobs li{display:flex;gap:10px;align-items:center;justify-content:space-between;border-top:1px solid #8894a436;padding:9px 0;overflow-wrap:anywhere}
+#jobs small{display:block;opacity:.78;font-size:11px;font-variant-numeric:tabular-nums}
+#jobs button{flex:none;padding:5px 8px;font-size:12px}
+#jobs :focus-visible{outline:2px solid currentColor;outline-offset:-2px}

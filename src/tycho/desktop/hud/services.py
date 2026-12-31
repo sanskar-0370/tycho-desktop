@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from typing import Any
 from uuid import uuid4
 
@@ -70,14 +71,21 @@ class Review:
         if self.pending:
             self.resolve(self.pending["id"], False)
 
-    async def request(self, tool: str, args: Payload) -> bool:
+    async def request(self, tool: str, args: Payload, *, job_id: str | None = None) -> bool:
         if self.pending:
             return False
-        self.pending = {"tool": tool, "args": args, "id": uuid4().hex}
+        original = deepcopy(args)
+        self.pending = {"tool": tool, "args": deepcopy(args), "id": uuid4().hex, "job_id": job_id}
         self._decision = asyncio.get_running_loop().create_future()
         try:
             await self.emit({"type": "review", "pending": self.pending})
-            return await asyncio.wait_for(self._decision, 90)
+            approved = await asyncio.wait_for(self._decision, 90)
+            return (
+                approved
+                and original == args == self.pending["args"]
+                and self.pending["job_id"] == job_id
+                and self.pending["tool"] == tool
+            )
         except TimeoutError:
             return False
         finally:

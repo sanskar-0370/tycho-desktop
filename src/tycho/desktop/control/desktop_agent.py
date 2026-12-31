@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import httpx
@@ -20,13 +21,16 @@ from tycho.desktop.control.live_browser import LiveBrowser
 from tycho.desktop.control.reflexes import KillSwitch
 from tycho.desktop.control.spotify import PlaybackError, play_spotify, playback_query
 from tycho.desktop.control.terminal import read_text_file, run_powershell, write_text_file
+from tycho.desktop.control.tools import TOOLS, authorize, invoke, needs_review, review_step
 from tycho.desktop.control.workflows import (
     PRIVATE,
     SECRET,
     NativeTarget,
+    Step,
+    foreground_handle,
     perform,
     plan,
-    routine_step,
+    window,
 )
 from tycho.desktop.control.youtube import YouTubeError, YouTubePlayer, youtube_request
 from tycho.shared.config import TychoSettings
@@ -129,7 +133,7 @@ class DesktopAgent:
     ) -> None:
         self._settings = settings
         self._kill_switch = kill_switch
-        self._max_steps = max_steps
+        self._max_steps = min(8, max_steps)
         self._llm_fn = llm_fn or self._query_ollama
         self._approve = approve
         self.youtube = YouTubePlayer()
@@ -154,6 +158,10 @@ class DesktopAgent:
         self._abort_event.set()
         self._kill_switch.trigger()
 
+    def _review_browser(self, step: Step, host: str) -> bool:
+        args = {"site": host, "target": step.subject, "value": step.value}
+        return authorize(step.kind, args, self._approve, self.should_abort)
+
     def _try_fast_path(self, goal: str, *, execute: bool) -> str | None:
         # Only take the shortcut if we understand the entire request. A trailing
         # instruction must never disappear just because it mentions a known app.
@@ -171,6 +179,8 @@ class DesktopAgent:
         if not all(t in URL_SHORTCUTS or t in APP_ALIASES for t in targets):
             return None
 
+        if len(targets) > 8:
+            raise ValueError("Please split this into groups of eight or fewer.")
         results: list[str] = []
         sites = [t for t in targets if t in URL_SHORTCUTS]
         if sites and not self.should_abort():
@@ -319,20 +329,17 @@ class DesktopAgent:
                     if not execute:
                         result += "Preview: " + label + ". "
                         continue
-                    if step.kind not in {
-                        "find",
-                        "yesterday",
-                        "switch to",
-                        "focus",
-                        "tab",
-                        "launch",
-                        "minimize",
-                        "maximize",
-                        "restore",
-                        "arrange",
-                    } and not (self._settings.tycho_hands_free and routine_step(step)):
+                    review_browser = None
+                    sensitive_step = review_step(step, self._settings.tycho_hands_free)
+                    if sensitive_step and step.kind in {"web_fill", "web_invoke"}:
+                        review_browser = partial(self._review_browser, step)
+                    elif sensitive_step:
                         args = {"target": step.subject, "value": step.value}
-                        if not self._approve or not self._approve(step.kind, args):
+                        if step.kind in {"invoke", "fill"} and not target.hwnd:
+                            target.hwnd = foreground_handle()
+                        if step.kind == "close":
+                            target.hwnd = window(step.subject)
+                        if not authorize(step.kind, args, self._approve, self.should_abort):
                             self.outcome = "stopped"
                             return "Action declined or approval expired."
                     if self.should_abort():
@@ -343,12 +350,11 @@ class DesktopAgent:
                             "search",
                             "youtube",
                         } or step.kind.startswith("web_"):
-                            result = self.browser.execute(step, self.should_abort)
+                            result = self.browser.execute(step, self.should_abort, review_browser)
                         else:
                             if step.kind in {
                                 "switch to",
                                 "focus",
-                                "close",
                                 "minimize",
                                 "arrange",
                             }:
@@ -359,6 +365,9 @@ class DesktopAgent:
                         self._record(f"{progress} · {result}", on_step)
                         completed.append(result)
                     except ValueError as exc:
+                        return str(exc)
+                    except PermissionError as exc:
+                        self.outcome = "stopped"
                         return str(exc)
                     except FileExistsError:
                         return "Destination already exists. No overwrite."
@@ -457,21 +466,11 @@ class DesktopAgent:
                     self.outcome = "completed"
                     break
 
-                sensitive = tool in {
-                    "run_powershell",
-                    "write_file",
-                    "read_file",
-                    "launch_app",
-                    "open_tabs",
-                }
-                if self._settings.tycho_hands_free:
-                    if tool == "launch_app" and not args.get("args"):
-                        sensitive = str(args.get("app", "")).lower() not in APP_ALIASES
-                    elif tool == "open_tabs":
-                        urls = args.get("urls")
-                        sensitive = not isinstance(urls, list) or not all(
-                            str(url).lower() in URL_SHORTCUTS for url in urls
-                        )
+                spec = TOOLS.get(tool)
+                if spec is None:
+                    return "Unknown desktop tool."
+                spec.validate(args)
+                sensitive = needs_review(tool, args, self._settings.tycho_hands_free)
                 proposed = json.dumps([tool, args], sort_keys=True, ensure_ascii=False)
                 if proposed in attempted:
                     return "Stopped a repeated action. Check the last result."
@@ -482,12 +481,20 @@ class DesktopAgent:
                     or any(PRIVATE.search(str(v)) for v in args.values())
                 ):
                     return "Protected input blocked."
-                if execute and sensitive and (not self._approve or not self._approve(tool, args)):
+                if (
+                    execute
+                    and sensitive
+                    and not authorize(tool, args, self._approve, self.should_abort)
+                ):
                     self.outcome = "stopped"
                     return "Action declined or approval expired."
                 if self.should_abort():
                     return "Stopped."
-                tool_result = self._execute_tool(tool, args, execute=execute)
+                tool_result = invoke(
+                    spec,
+                    partial(self._execute_tool, tool, args, execute=execute),
+                    self.should_abort,
+                )
                 tool_ok = bool(tool_result.get("ok"))
                 if tool_ok:
                     used_tools.append(tool)

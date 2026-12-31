@@ -7,6 +7,7 @@
   <title>TYCHO · Draconis</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/static/styles/tokens.css">
+  <link rel="stylesheet" href="/static/styles/jobs.css">
   <script type="module" src="/static/js/app.js"></script>
 </head>
 <body data-view="full" data-state="dormant">
@@ -88,6 +89,7 @@
         <button data-tab="memory">Memory</button>
       </div>
       <div id="stream" class="pane">
+        <details id="jobs" hidden><summary>Recent jobs</summary><ol></ol></details>
         <div id="running" hidden></div>
         <div class="log-wrap">
           <div id="log" role="log" aria-label="Session timeline"></div>

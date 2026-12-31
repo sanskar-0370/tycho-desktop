@@ -69,8 +69,11 @@ def read_text_file(path: str, max_chars: int = 4000) -> dict[str, Any]:
     if not target.is_file():
         return {"ok": False, "error": f"File not found: {target}"}
     try:
-        content = target.read_text(encoding="utf-8", errors="replace")
+        with target.open(encoding="utf-8", errors="replace") as stream:
+            content = stream.read(max_chars)
         return {"ok": True, "path": str(target), "content": content[:max_chars]}
+    except TimeoutError:
+        raise
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 

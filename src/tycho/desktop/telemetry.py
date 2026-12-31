@@ -108,9 +108,7 @@ class ResourceMonitor:
         self._previous: tuple[float, int, int] | None = None
         self._high: set[str] = set()
 
-    def update(
-        self, data: dict[str, Any], counters: tuple[int, int] | None, now: float
-    ) -> None:
+    def update(self, data: dict[str, Any], counters: tuple[int, int] | None, now: float) -> None:
         previous = self._previous
         if counters is None:
             self._previous = None
@@ -183,12 +181,22 @@ def get_top_processes(limit: int = 24, sort_by: str = "ram") -> list[dict[str, A
     return visible
 
 
-def terminate_user_process(pid: int) -> dict[str, Any]:
+def process_identity(pid: int) -> tuple[str, float] | None:
+    try:
+        proc = psutil.Process(pid)
+        return proc.name(), float(proc.create_time())
+    except (psutil.Error, ValueError, OverflowError):
+        return None
+
+
+def terminate_user_process(pid: int, expected: tuple[str, float] | None = None) -> dict[str, Any]:
     if pid <= 4:
         return {"ok": False, "message": f"PID {pid} is a protected kernel process."}
     try:
         proc = psutil.Process(pid)
         name = proc.name()
+        if expected and (name, proc.create_time()) != expected:
+            return {"ok": False, "message": "Process changed. Request a fresh review."}
         if name.lower() in PROTECTED_PROCESSES:
             return {
                 "ok": False,

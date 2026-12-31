@@ -35,6 +35,7 @@ from tycho.desktop.control.vision_loop import (
 from tycho.desktop.control.workflows import PRIVATE, SECRET, plan, uses_screen
 from tycho.desktop.control.youtube import youtube_request
 from tycho.desktop.hud.services import Emit, Payload, Review, model_status, sample
+from tycho.desktop.jobs import Coordinator, Job, diagnostic_delay
 from tycho.desktop.launcher import exit_hud_fullscreen, minimize_hud, restore_skydive, show_hud
 from tycho.desktop.shortcuts import PREFS, Shortcuts, validate
 from tycho.desktop.telemetry import (
@@ -43,6 +44,7 @@ from tycho.desktop.telemetry import (
     get_gpu_telemetry,
     get_local_telemetry,
     get_top_processes,
+    process_identity,
     terminate_user_process,
 )
 from tycho.desktop.vision.camera import PrivacyGazeTracker
@@ -194,6 +196,7 @@ def build_desktop_app(
     open_capsule: bool = False,
     popup_on_wake: bool = False,
     follow_up_seconds: float = 0,
+    job_path: Path | None = None,
     shutdown: Callable[[], None] | None = None,
 ) -> FastAPI:
     loop: asyncio.AbstractEventLoop | None = None
@@ -207,7 +210,7 @@ def build_desktop_app(
     live: set[WebSocket] = set()
     skydive_clients: set[WebSocket] = set()
     jobs: set[asyncio.Task[None]] = set()
-    pending: deque[tuple[str, NodeSource]] = deque(maxlen=4)
+    requests: deque[str] = deque(maxlen=128)
     greetings = cycle(GREETINGS)
     cancel_follow_up = threading.Event()
     speech_lock = asyncio.Lock()
@@ -263,6 +266,22 @@ def build_desktop_app(
     async def _event(payload: Payload) -> None:
         await _broadcast(payload, extended=True)
 
+    def _snapshot() -> Payload:
+        owner = coordinator.owner
+        state["queue"] = [job.goal for job in coordinator.waiting]
+        state["task"] = owner.snapshot() if owner else None
+        return {"task": state["task"], "queue": state["queue"], "jobs": coordinator.snapshots()}
+
+    async def _jobs_changed() -> None:
+        await _event({"type": "state", "jobs": coordinator.snapshots()})
+
+    coordinator = Coordinator(
+        job_path,
+        lambda: describe_resources(get_local_telemetry(include_gpu=False)),
+        _jobs_changed,
+        lambda: bool(state["privacy"]),
+    )
+
     async def _publish_sample(payload: Payload) -> None:
         samples.update(payload)
         await _event(payload)
@@ -279,7 +298,7 @@ def build_desktop_app(
         for ws in tuple(skydive_clients):
             with contextlib.suppress(WebSocketDisconnect, RuntimeError, OSError):
                 await ws.send_json({"type": "session_ended"})
-        await _event({"type": "state", "queue": []})
+        await _event({"type": "state", **_snapshot()})
 
     async def _capsule_action(action: str, value: str) -> None:
         if action == "desktop":
@@ -346,7 +365,17 @@ def build_desktop_app(
             or not (live or capsule.visible)
         ):
             return False
-        future = asyncio.run_coroutine_threadsafe(review.request(tool, args), current)
+        owner = coordinator.owner
+        if owner is None or owner.status != "running":
+            return False
+
+        async def ask() -> bool:
+            if coordinator.owner is not owner or owner.status != "running":
+                return False
+            allowed = await review.request(tool, args, job_id=owner.id)
+            return allowed and coordinator.owner is owner and owner.status == "running"
+
+        future = asyncio.run_coroutine_threadsafe(ask(), current)
         try:
             return future.result(timeout=95)
         except TimeoutError:
@@ -423,8 +452,8 @@ def build_desktop_app(
         if state["listening"]:
             stt.interrupt.set()
         tts.interrupt()
-        pending.clear()
-        state["queue"] = []
+        coordinator.stop()
+        _snapshot()
         review.cancel()
         vision_loop.abort()
         desktop_agent.abort()
@@ -444,6 +473,7 @@ def build_desktop_app(
     async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
         nonlocal loop
         loop = asyncio.get_running_loop()
+        coordinator.open()
         async with httpx.AsyncClient(trust_env=False) as http:
             if telemetry_interval_s > 0:
                 for name, read, interval in [
@@ -475,6 +505,7 @@ def build_desktop_app(
                 review.cancel()
                 if state["task"] or state["listening"]:
                     _stop()
+                await coordinator.close()
                 if enable_wake_daemon:
                     wake_daemon.stop()
                 await asyncio.to_thread(capsule.close)
@@ -517,7 +548,7 @@ def build_desktop_app(
             and not state["privacy"]
             and not state["task"]
             and not state["listening"]
-            and not pending
+            and not coordinator.waiting
             and not review.pending
         ):
             _spawn(_voice_turn("", BrainTarget.AUTO, _broadcast, follow_up=True, expected=turn))
@@ -528,53 +559,97 @@ def build_desktop_app(
         if active:
             capsule.post(_reply("vision", "Reading your screen…", "local", "executing"))
 
+    async def _cancel_one(key: str) -> Payload:
+        if not coordinator.cancel(key):
+            return _reply("local", "Job is no longer active.", "local", "error")
+        owner = coordinator.owner
+        if owner and owner.id == key:
+            if review.pending and review.pending.get("job_id") == key:
+                review.cancel()
+            (vision_loop if owner.kind == "vision" else desktop_agent).abort()
+        await _event({"type": "state", **_snapshot()})
+        return {**_reply("local", "Stop requested.", "local", "stopped"), "job_id": key}
+
     async def _start_task(goal: str, origin: NodeSource) -> Payload:
+        vision = not youtube_request(goal) and is_desktop_control_trigger(goal) and not plan(goal)
+        job = Job("vision" if vision else "agent", goal, origin)
         turn = generation
+        if screen_lock.locked():
+            return _reply(job.kind, "Screen reading in progress.", "local", "error")
         async with launch_lock:
             if generation != turn:
-                return _reply("agent", "Cancelled.", "desktop-agent", "stopped")
-            return await _launch_task(goal, origin)
+                return _reply(job.kind, "Cancelled.", "local", "stopped")
+            try:
+                immediate = coordinator.submit(job)
+            except ValueError as exc:
+                return _reply(job.kind, str(exc), "desktop-agent", "error")
+            if not immediate:
+                await _event({"type": "state", **_snapshot()})
+                return {**_reply(job.kind, "Queued.", "desktop-agent", "queued"), "job_id": job.id}
+            return await _advance(job)
 
-    async def _launch_task(goal: str, origin: NodeSource) -> Payload:
+    async def _advance(job: Job) -> Payload:
+        while True:
+            try:
+                coordinator.start(job)
+                result = await _launch_task(job)
+            except Exception:
+                logger.exception("Desktop worker startup failed")
+                result = _reply(job.kind, "Could not start the task.", "local", "error")
+            result["job_id"] = job.id
+            if result["status"] == "executing":
+                return result
+            following = coordinator.finish(job, result["status"])
+            if not following:
+                await _event({"type": "state", **_snapshot()})
+                return result
+            await _broadcast(result)
+            job = following
+
+    async def _launch_task(job: Job) -> Payload:
+        goal, origin, source = job.goal, job.origin, job.kind
         media = youtube_request(goal)
-        vision = not media and is_desktop_control_trigger(goal) and not plan(goal)
+        vision = source == "vision"
         worker = vision_loop if vision else desktop_agent
-        source = "vision" if vision else "agent"
         brain = "gemma4-control" if vision else "desktop-agent"
-        if state["task"]:
-            if len(pending) == pending.maxlen:
-                return _reply(source, "Task queue is full.", brain, "error")
-            pending.append((goal, origin))
-            state["queue"] = [item[0] for item in pending]
-            await _event({"type": "state", "queue": state["queue"]})
-            return _reply(source, "Queued.", brain, "queued")
-
         task_turn = generation
         hidden_window = None
 
         async def _finish(text: str) -> None:
             while worker.is_running:
                 await asyncio.sleep(0.01)
-            if vision:
-                await _capture(False)
-            restore_skydive(hidden_window)
-            result = _reply(source, text, brain, worker.outcome)
-            await _broadcast(result)
-            state["task"] = None
-            if pending:
-                next_goal, next_origin = pending.popleft()
-                state["queue"] = [item[0] for item in pending]
-                await _start_task(next_goal, next_origin)
-            else:
-                await _event({"type": "state", "task": None, "queue": []})
-            if generation == task_turn and not (media and worker.outcome == "completed"):
+            async with launch_lock:
+                if coordinator.owner is not job:
+                    return
+                if vision:
+                    await _capture(False)
+                restore_skydive(hidden_window)
+                outcome = "stopped" if job.status == "stopping" else worker.outcome
+                if outcome == "stopped" and worker.outcome != "stopped":
+                    text = "Stop requested. Check the last action."
+                result = {**_reply(source, text, brain, outcome), "job_id": job.id}
+                following = coordinator.finish(job, outcome)
+                _snapshot()
+                await _broadcast(result)
+                if following:
+                    next_result = await _advance(following)
+                    if next_result["status"] != "executing":
+                        await _broadcast(next_result)
+                else:
+                    await _event({"type": "state", **_snapshot()})
+            if generation == task_turn and not (media and outcome == "completed"):
                 await _respond(result, origin)
+
+        async def _progress(text: str) -> None:
+            if coordinator.owner is job:
+                job.progress = text[:240]
+                state["task"] = job.snapshot()
+                await _broadcast({**_reply(source, text, brain, "executing"), "job_id": job.id})
 
         def _step(text: str) -> None:
             current = loop
             if current and current.is_running():
-                reply = _reply(source, text, brain, "executing")
-                asyncio.run_coroutine_threadsafe(_broadcast(reply), current)
+                asyncio.run_coroutine_threadsafe(_progress(text), current)
 
         def _done(text: str) -> None:
             current = loop
@@ -596,19 +671,33 @@ def build_desktop_app(
             await _capture(True)
         else:
             capsule.post({"type": "planning"})
-        started = worker.start(
-            extract_control_goal(goal) if vision else goal,
-            execute=execute_reflexes,
-            on_step=_step,
-            on_done=_done,
-        )
+        started = False
+        try:
+            if job.status != "running" or generation != task_turn:
+                return _reply(source, "Automation cancelled.", brain, "stopped")
+            started = worker.start(
+                extract_control_goal(goal) if vision else goal,
+                execute=execute_reflexes,
+                on_step=_step,
+                on_done=_done,
+            )
+        finally:
+            if not started:
+                restore_skydive(hidden_window)
+                if vision:
+                    await _capture(False)
         if not started:
-            restore_skydive(hidden_window)
-            if vision:
-                await _capture(False)
             return _reply(source, "Agent busy.", brain, "error")
-        state["task"] = {"agent": source, "goal": goal}
-        await _event({"type": "state", "task": state["task"], "queue": state["queue"]})
+
+        async def expire() -> None:
+            if coordinator.owner is job:
+                await _cancel_one(job.id)
+                await _broadcast(
+                    _reply(source, "Task exceeded five minutes. Stop requested.", brain, "stopped")
+                )
+
+        job.alarm = asyncio.get_running_loop().call_later(300, lambda: _spawn(expire()))
+        await _event({"type": "state", **_snapshot()})
         return _reply(source, "On it.", brain, "executing")
 
     async def _dispatch_command(
@@ -619,7 +708,7 @@ def build_desktop_app(
         request = normalize_request(text)
         if is_voice_abort(request):
             _stop()
-            await _event({"type": "state", "queue": []})
+            await _event({"type": "state", **_snapshot()})
             return _reply("reflex", "Stop requested.", "local-reflex", "stopped")
 
         if SECRET.search(request) or PRIVATE.search(request):
@@ -628,6 +717,27 @@ def build_desktop_app(
             r"(?:show |check )?(?:system status|system resources|ram usage)[.!?]*", request, re.I
         ):
             return _reply("local", describe_resources(await _local_stats()), "local", "completed")
+        if re.fullmatch(r"(?:show|list) jobs[.!?]*", request, re.I):
+            rows = coordinator.snapshots()
+            summary = ", ".join(f"{row['id']} {row['agent']} {row['status']}" for row in rows[:10])
+            return _reply("local", summary or "No recent jobs.", "local", "completed")
+        if match := re.fullmatch(r"cancel job ([a-f0-9]{12})[.!?]*", request, re.I):
+            return await _cancel_one(match[1].lower())
+        if re.match(r"cancel job\b", request, re.I):
+            return _reply("local", "Use Cancel in the Jobs panel.", "local", "error")
+        try:
+            delay = diagnostic_delay(request)
+            if delay is not None:
+                if not execute_reflexes:
+                    return _reply("local", "Preview: system status check.", "local", "completed")
+                check = coordinator.schedule(delay)
+                await _jobs_changed()
+                return {
+                    **_reply("local", f"System status {check.status}.", "local", "completed"),
+                    "job_id": check.id,
+                }
+        except ValueError as exc:
+            return _reply("local", str(exc), "local", "error")
         if youtube_request(request):
             return await _start_task(request, source)
         steps = plan(request)
@@ -657,6 +767,8 @@ def build_desktop_app(
                 and not await review.request("read_screen_once", {"goal": text})
             ):
                 return _reply("vision", "Screen reading cancelled.", "local", "stopped")
+            if coordinator.owner or launch_lock.locked() or screen_lock.locked():
+                return _reply("vision", "Desktop busy. Try again after the task.", "local", "error")
             async with screen_lock:
                 hidden_window = await asyncio.to_thread(minimize_hud)
                 if state["privacy"] or turn != generation:
@@ -688,6 +800,10 @@ def build_desktop_app(
         if is_agent_task(request):
             return await _start_task(request, source)
 
+        if coordinator.owner or screen_lock.locked():
+            preview = handle_reflex(request, kill_switch, execute=False)
+            if preview.handled:
+                return _reply("local", "Desktop busy. Try again after the task.", "local", "error")
         reflex = handle_reflex(request, kill_switch, execute=execute_reflexes)
         if reflex.handled:
             return _reply("reflex", reflex.response, "local-reflex", "completed")
@@ -906,10 +1022,16 @@ def build_desktop_app(
             return HTMLResponse(_HUD_HTML_PATH.read_text(encoding="utf-8"))
         return HTMLResponse("<h1>Tycho HUD missing index.html</h1>", status_code=500)
 
+    @app.get("/api/jobs")
+    async def get_jobs() -> list[Payload]:
+        return coordinator.snapshots()
+
     @app.get("/api/state")
     async def get_state() -> dict[str, Any]:
         return {
             **state,
+            **_snapshot(),
+            "review_active": review.pending is not None,
             "wake_running": voice_wake and wake_daemon.is_running,
             "hotkey": wake_daemon.hotkey_registered,
             "bindings": shortcuts.keys,
@@ -957,6 +1079,7 @@ def build_desktop_app(
             {
                 "type": "state",
                 **state,
+                **_snapshot(),
                 "pending": review.pending,
                 "hotkey": wake_daemon.hotkey_registered,
                 "bindings": shortcuts.keys,
@@ -991,6 +1114,56 @@ def build_desktop_app(
                 logger.exception("Process scan failed")
                 await send({"type": "processes", "processes": [], "error": "Scan unavailable"})
 
+        async def terminate(pid: int, sort: str) -> None:
+            turn = generation
+            identity = await asyncio.to_thread(process_identity, pid)
+            if (
+                not execute_reflexes
+                or not identity
+                or websocket not in live
+                or state["privacy"]
+                or turn != generation
+            ):
+                await send(
+                    {
+                        "type": "process_result",
+                        "ok": False,
+                        "message": "Process control unavailable.",
+                    }
+                )
+                return
+            job = Job("process", f"End {identity[0]} ({pid})")
+            async with launch_lock:
+                if coordinator.owner or screen_lock.locked() or generation != turn:
+                    await send({"type": "process_result", "ok": False, "message": "Desktop busy."})
+                    return
+                coordinator.submit(job)
+            result: Payload = {"ok": False, "message": "Process unchanged."}
+            try:
+                coordinator.start(job)
+                await _event({"type": "state", **_snapshot()})
+                allowed = await review.request(
+                    "terminate_process",
+                    {"pid": pid, "name": identity[0], "created": identity[1]},
+                    job_id=job.id,
+                )
+                if allowed and generation == turn and job.status == "running" and websocket in live:
+                    result = await asyncio.to_thread(terminate_user_process, pid, identity)
+                await send({"type": "process_result", **result})
+            finally:
+                async with launch_lock:
+                    if coordinator.owner is job:
+                        following = coordinator.finish(
+                            job, "completed" if result["ok"] else "stopped"
+                        )
+                        if following:
+                            reply = await _advance(following)
+                            if reply["status"] != "executing":
+                                await _broadcast(reply)
+                        else:
+                            await _event({"type": "state", **_snapshot()})
+            await processes(sort)
+
         async def handle(msg: Payload) -> None:
             kind = msg.get("type", "command")
             if kind == "exit" and shutdown and msg.get("confirmed") is True:
@@ -1011,7 +1184,9 @@ def build_desktop_app(
             elif kind == "abort":
                 _stop()
                 await _broadcast(_reply("reflex", "Stop requested.", "local-reflex", "stopped"))
-                await _event({"type": "state", "queue": []})
+                await _event({"type": "state", **_snapshot()})
+            elif kind == "cancel_job":
+                await send(await _cancel_one(str(msg.get("id", ""))))
             elif kind == "decision":
                 review.resolve(str(msg.get("id")), msg.get("allow") is True)
             elif kind == "privacy":
@@ -1027,7 +1202,7 @@ def build_desktop_app(
                 else:
                     stt.muted.clear()
                     wake_daemon.private.clear()
-                await _broadcast({"type": "state", **state})
+                await _broadcast({"type": "state", **state, **_snapshot()})
             elif state["privacy"] and kind in ("listen_once", "screen_vision", "toggle_camera"):
                 await send({"type": "error", "text": "Sensor access is private."})
             elif kind == "shortcuts":
@@ -1059,16 +1234,9 @@ def build_desktop_app(
                 _spawn(
                     search(str(msg.get("query", "")), max(1, min(int(msg.get("limit", 12)), 50)))
                 )
-            elif kind in ("request_processes", "terminate_process"):
-                if kind == "terminate_process":
-                    pid = int(msg.get("pid", 0))
-                    if execute_reflexes:
-                        if not await review.request("terminate_process", {"pid": pid}):
-                            return
-                        result = await asyncio.to_thread(terminate_user_process, pid)
-                    else:
-                        result = {"ok": False, "message": "Process control disabled in dry run."}
-                    await send({"type": "process_result", **result})
+            elif kind == "terminate_process":
+                _spawn(terminate(int(msg.get("pid", 0)), str(msg.get("sort_by", "ram"))))
+            elif kind == "request_processes":
                 _spawn(processes(str(msg.get("sort_by", "ram"))))
             elif kind == "request_telemetry":
                 await send(await _collect_telemetry())
@@ -1083,6 +1251,14 @@ def build_desktop_app(
                 elif kind == "screen_vision":
                     _spawn(_command("Analyze my screen", brain, NodeSource.DESKTOP_HUD, send))
                 elif text:
+                    request_id = msg.get("request_id")
+                    if request_id is not None:
+                        if not isinstance(request_id, str) or not 1 <= len(request_id) <= 64:
+                            raise ValueError
+                        if request_id in requests:
+                            await send({"type": "error", "text": "Already submitted."})
+                            return
+                        requests.append(request_id)
                     _spawn(_command(text, brain, NodeSource.DESKTOP_HUD, send))
             else:
                 await send({"type": "error", "text": "Unknown request."})

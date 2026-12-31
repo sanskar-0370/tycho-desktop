@@ -83,6 +83,16 @@ The HUD is served at `http://127.0.0.1:8766`. A missing Core is normal on a sing
 
 Ask **System status** for local CPU, RAM, disk and Tycho process memory even when Core and Ollama are offline. In Draconis, **Node details** also shows network rates after two samples. High RAM or disk use triggers a local warning at 90%.
 
+### Track a task or schedule a check
+
+1. Type **Schedule system status in 5 minutes** in Draconis or Skydive. For an immediate check, use **Run system status in the background**.
+2. Expand **Jobs** in the Draconis timeline or below the Skydive command box. Both windows show the same jobs. Open **Recent jobs** to see the CPU, RAM and disk result.
+3. Choose **Cancel** beside a job to leave other work alone. You can also type **List jobs** and then **Cancel job** followed by the displayed ID. **Esc** stops current work and clears the desktop queue. Cancel future checks individually.
+
+Only a local system check can run on a schedule. Choose a delay of one second to 24 hours. Tycho skips checks that are over a minute late or due during privacy mode. Scheduled checks do not wake the PC. If an interrupted task says **Check before retrying**, inspect the app or file before giving the command again.
+
+Tycho keeps job IDs, types, times and outcomes in `data/desktop-jobs.sqlite` on this PC. The job log omits commands and results. Reconnecting shows current progress. Restarting clears the detailed results and never replays desktop actions.
+
 For lower idle memory, set `TYCHO_VOICE_ON_DEMAND=true` in your local `.env` and restart. This turns off passive wake listening. Press **Ctrl + Space** or use **Speak** to start a voice turn. The first response after idle may take longer. Keep the default `false` for **Hey Tycho**. See the [architecture, release gates and benchmarks](docs/desktop-intelligence.md).
 
 | Say or type | What to expect |

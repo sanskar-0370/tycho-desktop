@@ -124,18 +124,22 @@ class LiveBrowser:
             self._page.set_default_timeout(3000)
         return self._page
 
-    def execute(self, step: Step, stop: Callable[[], bool]) -> str:
+    def execute(
+        self, step: Step, stop: Callable[[], bool], review: Callable[[str], bool] | None = None
+    ) -> str:
         _check(stop)
         from playwright.sync_api import Error
 
         try:
-            return self._pool.submit(self._act, step, stop).result()
+            return self._pool.submit(self._act, step, stop, review).result()
         except Error as exc:
             raise ValueError(
                 "Browser step failed. Check the page or browser installation."
             ) from exc
 
-    def _act(self, step: Step, stop: Callable[[], bool]) -> str:
+    def _act(
+        self, step: Step, stop: Callable[[], bool], review: Callable[[str], bool] | None
+    ) -> str:
         _check(stop)
         if step.kind in {"website", "search", "youtube"}:
             url = destination(step)
@@ -187,19 +191,33 @@ class LiveBrowser:
         control = _locate(page, step, stop)
         if page.url != before_url:
             raise ValueError("The page changed before input.")
-        if step.kind == "web_fill":
-            if control.evaluate("""el => el.type === 'password' ||
-                /password|one-time-code|cc-/.test(el.autocomplete || '')"""):
-                raise ValueError("Protected field. Enter the value yourself.")
+        # Pin the actual element. A locator alone can silently retarget a replacement.
+        element = control.element_handle()
+        try:
+            if review:
+                if not review(urlsplit(before_url).netloc):
+                    raise PermissionError("Action declined or approval expired.")
+                _check(stop)
+                if page.url != before_url or not control.evaluate(
+                    "(current, approved) => current === approved", element
+                ):
+                    raise ValueError("Page or target changed during review.")
+                page.bring_to_front()
+            if step.kind == "web_fill":
+                if element.evaluate("""el => el.type === 'password' ||
+                    /password|one-time-code|cc-/.test(el.autocomplete || '')"""):
+                    raise ValueError("Protected field. Enter the value yourself.")
+                _check(stop)
+                element.fill(step.value)
+                if element.input_value() != step.value:
+                    raise ValueError("Field value did not match.")
+                return "Verified browser field."
+            before_state = _state(page)
+            count = len(page.context.pages)
             _check(stop)
-            control.fill(step.value)
-            if control.input_value() != step.value:
-                raise ValueError("Field value did not match.")
-            return "Verified browser field."
-        before_state = _state(page)
-        count = len(page.context.pages)
-        _check(stop)
-        control.click()
+            element.click()
+        finally:
+            element.dispose()
         _wait(
             lambda: len(page.context.pages) > count or _state(page) != before_state,
             stop,

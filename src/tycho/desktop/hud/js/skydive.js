@@ -1,3 +1,4 @@
+import {renderJobs} from "./jobs.js";
 "use strict";
 const el = id => document.getElementById(id);
 let socket, pending, ready = false, privacy = false, ended = false;
@@ -18,6 +19,7 @@ function closeSession() {
   window.close();
   // A manually opened browser tab may disallow window.close().
   el("goal").value = "";
+  renderJobs([],send);
   el("details").textContent = "";
   el("command").hidden = el("close").hidden = true;
   document.querySelector("footer").hidden = true;
@@ -39,6 +41,7 @@ function connect() {
   };
   socket.onmessage = event => {
     const msg = JSON.parse(event.data);
+    if (msg.jobs) renderJobs(msg.jobs, send);
     if (msg.type === "session_ended") return closeSession();
     if (msg.type === "ready") show(lastResult || "Ready");
     if (msg.type === "state") {
@@ -46,7 +49,7 @@ function connect() {
         ready = true;
         el("run").disabled = el("stop").disabled = false;
         el("link").textContent = msg.dry_run ? "Preview" : msg.hands_free ? "Hands-free" : "Connected";
-        show(msg.task ? "Working on " + msg.task.goal : "Ready");
+        show(msg.task ? msg.task.progress || "Working on " + msg.task.goal : "Ready");
         el("goal").focus();
       }
       if ("privacy" in msg) privacy = msg.privacy;
@@ -71,7 +74,7 @@ el("command").onsubmit = event => {
   event.preventDefault();
   const text = el("goal").value.trim();
   if (!ready || !text) return;
-  send("command", {text});
+  send("command", {text, request_id:crypto.randomUUID()});
   el("goal").value = "";
   show("Working…");
 };

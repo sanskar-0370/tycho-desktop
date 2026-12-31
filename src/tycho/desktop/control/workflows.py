@@ -380,6 +380,8 @@ def windows(step: Step, stop: Callable[[], bool], session: NativeTarget | None =
                 raise ValueError("Window resisted resizing.")
         return "Arranged both windows."
     if step.kind == "close":
+        if session and session.hwnd and h != session.hwnd:
+            raise ValueError("Window changed during review.")
         gui.PostMessage(h, 0x10, 0, 0)
     else:
         gui.ShowWindow(h, {"minimize": 6, "maximize": 3}.get(step.kind, 9))
@@ -424,6 +426,12 @@ def _labels(ui: Any, root: Any, stop: Callable[[], bool]) -> tuple[str, ...]:
         }:
             labels.append(str(item.Name))
     return tuple(labels)
+
+
+def foreground_handle() -> int:
+    if sys.platform != "win32":
+        return 0
+    return int(import_module("win32gui").GetForegroundWindow())
 
 
 def accessible(step: Step, stop: Callable[[], bool], expected_window: int = 0) -> str:

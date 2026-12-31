@@ -1,3 +1,4 @@
+import {renderJobs} from "./jobs.js";
 import {icon} from "./icons.js";
 import {createEye} from "./cores.js";
 import {genesis} from "./genesis.js";
@@ -53,7 +54,7 @@ function refresh(){
   if(state.greeting&&["wake","speaking"].includes(phase))hint=state.greeting;
   if(listening&&state.follow_up)hint="Another command? No wake word needed.";
   if(exiting){title="Powered down";hint="With automatic startup, use your command shortcut to restart."}
-  if(phase==="executing")hint=(state.progress || state.task.goal).slice(0,76);
+  if(phase==="executing")hint=(state.progress || state.task.progress || state.task.goal).slice(0,76);
   if(state.bindings)hint=hint.replace("Ctrl + Space",state.bindings[0]);
   $("status").textContent=title;$("hint").textContent=hint;
   if($("genesis").hidden||document.body.classList.contains("assemble"))eye.state(phase);
@@ -176,7 +177,7 @@ buttons.forEach((b,i)=>{
 });
 function command(text){
   text=text.trim();
-  if(!text||!send("command",{text,brain:prefs.brain}))return;
+  if(!text||!send("command",{text,brain:prefs.brain,request_id:crypto.randomUUID()}))return;
   log("You",/password|passcode|api key|bot token|otp|\d{6,14}:[\w-]{30,}|gh[pousr]_|sk-[\w-]{24,}/i.test(text)?"Protected input":text);processing=true;signal("");
   return true;
 }
@@ -200,6 +201,7 @@ function showReview(request){
 
 $("save-keys").onclick=()=>send("shortcuts",{command:$("command-key").value,desktop:$("desktop-key").value});
 function receive(data){
+  if(data.jobs)renderJobs(data.jobs,send);
   if(data.type==="shortcuts")$("key-result").textContent=data.message;
   if(data.bindings){
     [$("command-key").value,$("desktop-key").value]=data.bindings;
